@@ -1,5 +1,7 @@
 package melox.lyrics
 
+import melox.network.DesktopTrafficCategory
+import melox.network.trafficCategory
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,7 +41,8 @@ class LrcLibLyricsClient(
     }
 
     private fun get(url: String): String? = runCatching {
-        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        val request = Request.Builder().url(url).trafficCategory(DesktopTrafficCategory.Lyrics)
+            .header("User-Agent", USER_AGENT).build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) null else response.body?.string()
         }

@@ -67,6 +67,8 @@ internal fun PinnedStorageSettings() {
         loading = false
     }
     LaunchedEffect(downloads.downloads.size) { refresh() }
+    DesktopNetworkUsageSettings()
+    Spacer(Modifier.height(12.dp))
     SettingsGlassGroup {
         Column(Modifier.padding(20.dp).testTag("storage-summary"), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             MeloXSymbolIcon(MeloXSymbol.Drive, size = 30)

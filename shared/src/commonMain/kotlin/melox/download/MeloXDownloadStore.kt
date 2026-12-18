@@ -1,5 +1,7 @@
 package melox.download
 
+import melox.network.DesktopTrafficCategory
+import melox.network.trafficCategory
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 
@@ -371,6 +373,7 @@ class MeloXDownloadStore private constructor() {
             } ?: throw IOException("《${song.name}》没有返回可用的 HTTP 下载地址")
             val request = Request.Builder()
                 .url(downloadUrl)
+                .trafficCategory(DesktopTrafficCategory.Download)
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
                 .header("Referer", "https://music.163.com/")
                 .build()
@@ -510,6 +513,7 @@ class MeloXDownloadStore private constructor() {
             withContext(Dispatchers.IO) {
                 val request = Request.Builder()
                     .url(url)
+                    .trafficCategory(DesktopTrafficCategory.Artwork)
                     .header("User-Agent", "Mozilla/5.0")
                     .build()
                 http.newCall(request).execute().use { response ->

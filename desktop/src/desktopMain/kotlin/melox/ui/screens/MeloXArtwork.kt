@@ -1,5 +1,6 @@
 package melox.ui.screens
 
+import melox.network.openCountedArtwork
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
@@ -59,7 +60,7 @@ fun MeloXArtworkImage(
                     connectTimeout = 10_000
                     readTimeout = 10_000
                 }
-                connection.getInputStream().use { melox.ui.artwork.decodeMeloXArtwork(it.readBytes(), requestedViewport.width, requestedViewport.height) }
+                connection.openCountedArtwork().use { melox.ui.artwork.decodeMeloXArtwork(it.readBytes(), requestedViewport.width, requestedViewport.height) }
             }
         } catch (cancelled: java.util.concurrent.CancellationException) {
             throw cancelled

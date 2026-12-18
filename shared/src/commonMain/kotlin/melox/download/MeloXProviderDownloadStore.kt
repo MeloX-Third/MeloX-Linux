@@ -1,5 +1,7 @@
 package melox.download
 
+import melox.network.DesktopTrafficCategory
+import melox.network.trafficCategory
 import melox.platform.meloXDataDir
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -125,7 +127,7 @@ class MeloXProviderDownloadStore private constructor() {
             }
             return
         }
-        val request = Request.Builder().url(resolution.url).apply {
+        val request = Request.Builder().url(resolution.url).trafficCategory(DesktopTrafficCategory.Download).apply {
             resolution.requestHeaders.forEach(::header)
         }.build()
         melox.network.MeloXHttpClient.shared.newCall(request).execute().use { response ->
