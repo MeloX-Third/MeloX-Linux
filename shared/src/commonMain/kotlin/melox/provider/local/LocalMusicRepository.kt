@@ -2,11 +2,6 @@ package melox.provider.local
 
 import melox.platform.MeloXPreferences
 import melox.platform.getPreferences
-import melox.lyrics.LyricLine
-import melox.lyrics.LyricQuality
-import melox.lyrics.LyricSource
-import melox.lyrics.LyricSyllable
-import melox.lyrics.LyricTimingKind
 import melox.lyrics.LyricsDocument
 import org.json.JSONArray
 import org.json.JSONObject
@@ -148,7 +143,7 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
         .put("recognizedArtist", track.recognizedArtist)
         .put("recognizedAlbum", track.recognizedAlbum)
         .put("recognizedArtworkUrl", track.recognizedArtworkUrl)
-        .put("cachedLyrics", track.cachedLyrics?.let(::encodeLyrics))
+        .put("cachedLyrics", track.cachedLyrics?.let(LocalLyricsCodec::encode))
 
     private fun decodeTrack(value: Any): LocalTrackRecord? {
         val item = value as? JSONObject ?: return null
@@ -172,53 +167,7 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
             recognizedArtist = item.optString("recognizedArtist").takeIf(String::isNotBlank),
             recognizedAlbum = item.optString("recognizedAlbum").takeIf(String::isNotBlank),
             recognizedArtworkUrl = item.optString("recognizedArtworkUrl").takeIf(String::isNotBlank),
-            cachedLyrics = item.optJSONObject("cachedLyrics")?.let(::decodeLyrics),
+            cachedLyrics = item.optJSONObject("cachedLyrics")?.let(LocalLyricsCodec::decode),
         )
-    }
-
-    private fun encodeLyrics(document: LyricsDocument) = JSONObject()
-        .put("source", document.source.name)
-        .put("quality", document.quality.name)
-        .put("pseudoTimingAllowed", document.pseudoTimingAllowed)
-        .put("lines", JSONArray().apply { document.lines.forEach { line ->
-            put(JSONObject()
-                .put("timeMs", line.timeMs).put("durationMs", line.durationMs).put("text", line.text)
-                .put("translation", line.translation).put("romanization", line.romanization)
-                .put("timingKind", line.timingKind.name)
-                .put("syllables", JSONArray().apply { line.syllables.forEach { put(encodeSyllable(it)) } })
-                .put("romanizationSyllables", JSONArray().apply { line.romanizationSyllables.forEach { put(encodeSyllable(it)) } }))
-        } })
-
-    private fun encodeSyllable(value: LyricSyllable) = JSONObject()
-        .put("text", value.text).put("startTimeMs", value.startTimeMs).put("endTimeMs", value.endTimeMs)
-
-    private fun decodeLyrics(value: JSONObject): LyricsDocument = LyricsDocument(
-        lines = buildList {
-            val lines = value.optJSONArray("lines") ?: return@buildList
-            for (index in 0 until lines.length()) {
-                val line = lines.optJSONObject(index) ?: continue
-                add(LyricLine(
-                    timeMs = line.optLong("timeMs"),
-                    durationMs = line.optLong("durationMs").takeIf { !line.isNull("durationMs") },
-                    text = line.optString("text"),
-                    translation = line.optString("translation").takeIf(String::isNotBlank),
-                    romanization = line.optString("romanization").takeIf(String::isNotBlank),
-                    timingKind = runCatching { LyricTimingKind.valueOf(line.optString("timingKind")) }.getOrDefault(LyricTimingKind.Precise),
-                    syllables = decodeSyllables(line.optJSONArray("syllables")),
-                    romanizationSyllables = decodeSyllables(line.optJSONArray("romanizationSyllables")),
-                ))
-            }
-        },
-        source = runCatching { LyricSource.valueOf(value.optString("source")) }.getOrDefault(LyricSource.Local),
-        quality = runCatching { LyricQuality.valueOf(value.optString("quality")) }.getOrDefault(LyricQuality.Fallback),
-        pseudoTimingAllowed = value.optBoolean("pseudoTimingAllowed", true),
-    )
-
-    private fun decodeSyllables(array: JSONArray?): List<LyricSyllable> = buildList {
-        if (array == null) return@buildList
-        for (index in 0 until array.length()) {
-            val value = array.optJSONObject(index) ?: continue
-            add(LyricSyllable(value.optString("text"), value.optLong("startTimeMs"), value.optLong("endTimeMs")))
-        }
     }
 }
