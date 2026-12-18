@@ -74,6 +74,7 @@ import melox.account.NeteaseSessionStore
 import melox.library.NeteaseLibraryCache
 import melox.library.NeteaseLibraryClient
 import melox.library.NeteaseLibrarySnapshot
+import melox.library.reconcileLikedSongs
 import melox.library.NeteasePlaylistSummary
 import melox.model.SearchSong
 import melox.music.model.MusicAccountSummary
@@ -170,17 +171,21 @@ fun LibraryScreen(
             }
             val requestedCookie = session.cookie
             val requestedRevision = NeteaseSessionStore.revision.value
+            val cachedSnapshot = cache.loadSnapshot(userId)
             runCatching {
                 withContext(Dispatchers.IO) {
-                    NeteaseLibraryClient(cookieProvider = { requestedCookie }).snapshot(userId)
+                    NeteaseLibraryClient(cookieProvider = {
+                        requestedCookie.takeIf { NeteaseSessionStore.revision.value == requestedRevision }.orEmpty()
+                    }).snapshot(userId)
                 }
             }
-                .onSuccess {
+                .onSuccess { fresh ->
                     if (requestedRevision != NeteaseSessionStore.revision.value || session.cookie != requestedCookie) {
                         throw kotlinx.coroutines.CancellationException("NetEase account changed during library refresh")
                     }
-                    snapshot = it
-                    cache.saveSnapshot(userId, it)
+                    val trusted = reconcileLikedSongs(fresh, cachedSnapshot)
+                    snapshot = trusted
+                    cache.saveRefreshedSnapshot(userId, trusted)
                 }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
@@ -551,10 +556,14 @@ fun LibraryScreen(
 
 internal fun NeteaseLibrarySnapshot.withSongLiked(song: SearchSong, liked: Boolean): NeteaseLibrarySnapshot =
     copy(
-        likedSongs = if (liked) {
-            listOf(song) + likedSongs.filterNot { it.id == song.id }
-        } else {
-            likedSongs.filterNot { it.id == song.id }
+        likedSongs = when {
+            !liked -> likedSongs.filterNot { it.id == song.id }
+            favoriteOrderedIds == null -> listOf(song) + likedSongs.filterNot { it.id == song.id }
+            likedSongs.none { it.id == song.id } -> likedSongs + song
+            else -> likedSongs.map { if (it.id == song.id) song else it }
+        },
+        favoriteOrderedIds = favoriteOrderedIds?.let { ids ->
+            if (liked) (ids + song.id).distinct() else ids.filterNot { it == song.id }
         },
     )
 

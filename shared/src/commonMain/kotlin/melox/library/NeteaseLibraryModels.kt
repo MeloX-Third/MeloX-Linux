@@ -20,6 +20,7 @@ data class NeteasePlaylistSummary(
     val providerPlaylist: MusicPlaylistSummary? = null,
     val subscribed: Boolean? = null,
     val copywriter: String? = null,
+    val specialType: Int? = null,
 )
 
 data class NeteasePlaylistDetail(
@@ -32,4 +33,5 @@ data class NeteaseLibrarySnapshot(
     val likedSongs: List<SearchSong>,
     val recentSongs: List<SearchSong>,
     val likedPlaylistId: Long? = null,
+    val favoriteOrderedIds: List<Long>? = null,
 )

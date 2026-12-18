@@ -29,15 +29,22 @@ class NeteaseLibraryClient(
     private val authenticatedWeapi = melox.network.NeteaseAuthenticatedWeapi(cookieProvider, httpClient)
 
     suspend fun snapshot(userId: Long): NeteaseLibrarySnapshot = withContext(Dispatchers.IO) {
-        ensureLoggedIn()
-        val allPlaylists = userPlaylistsBlocking(userId)
-        val likedPlaylistId = allPlaylists.firstOrNull()?.id
-        val playlists = allPlaylists
-        val likedIds = likedSongIdsBlocking(userId)
-        val likedById = likedIds.chunked(100).flatMap(::songDetailsBlocking).associateBy(SearchSong::id)
-        val liked = likedIds.mapNotNull(likedById::get)
-        val recent = recentSongsBlocking(100)
-        NeteaseLibrarySnapshot(playlists = playlists, likedSongs = liked, recentSongs = recent, likedPlaylistId = likedPlaylistId)
+        val guard = favoriteSessionGuard(cookieProvider)
+        val owner = currentCoroutineContext()[Job]
+        val playlists = userPlaylistsBlocking(userId, owner = owner)
+        guard()
+        val favorite = playlists.explicitFavoritePlaylist(userId)
+        val favorites = resolveFavorites(userId, owner, guard) { favorite }
+        val recent = recentSongsBlocking(100, owner)
+        guard()
+        NeteaseLibrarySnapshot(
+            playlists = playlists,
+            likedSongs = favorites.songs,
+            recentSongs = recent,
+            // Keep the legacy Heart Mode fallback, but do not trust an arbitrary first playlist for ordering.
+            likedPlaylistId = favorite?.id ?: playlists.firstOrNull()?.id,
+            favoriteOrderedIds = favorites.verifiedOrder,
+        )
     }
 
     suspend fun playlistDetail(playlistId: Long): NeteasePlaylistDetail =
@@ -50,14 +57,40 @@ class NeteaseLibraryClient(
     }
 
     suspend fun likedSongs(userId: Long): List<SearchSong> = withContext(Dispatchers.IO) {
+        val guard = favoriteSessionGuard(cookieProvider)
         val owner = currentCoroutineContext()[Job]
-        val ids = likedSongIdsBlocking(userId, owner).distinct()
-        val songs = ids.chunked(100).flatMap { page ->
-            owner?.ensureActive()
-            songDetailsBlocking(page, owner)
-        }.associateBy(SearchSong::id)
-        ids.mapNotNull(songs::get)
+        resolveFavorites(userId, owner, guard) {
+            userPlaylistsBlocking(userId, owner = owner).explicitFavoritePlaylist(userId)
+        }.songs
     }
+
+    private fun resolveFavorites(
+        userId: Long,
+        owner: Job?,
+        guard: () -> Unit,
+        favorite: () -> NeteasePlaylistSummary?,
+    ): NeteaseFavorites = loadNeteaseFavorites(
+        owner = owner,
+        guardAccount = guard,
+        playlist = {
+            favorite()?.let { wanted ->
+                guard()
+                owner?.ensureActive()
+                val base = fetchPlaylistBase(wanted.id, owner)
+                requireUsableFavoriteTrackIds(wanted, base.summary, base.desiredIds, base.byId, base.hasTrackIds)
+            }
+        },
+        likes = {
+            readFavoriteLikePages { checkpoint ->
+                owner?.ensureActive()
+                guard()
+                val data = JSONObject().put("uid", userId)
+                checkpoint?.let { data.put("checkPoint", it) }
+                eapi("/api/song/like/get", data, authenticated = true, owner = owner)
+            }
+        },
+        songDetails = { songDetailsBlocking(it, owner) },
+    )
 
     suspend fun recentSongs(limit: Int = 100): List<SearchSong> = withContext(Dispatchers.IO) {
         recentSongsBlocking(limit, currentCoroutineContext()[Job])
@@ -319,7 +352,14 @@ class NeteaseLibraryClient(
         }
     }
 
-    fun playlistDetailBlocking(playlistId: Long): NeteasePlaylistDetail {
+    private class PlaylistDetailBase(
+        val summary: NeteasePlaylistSummary,
+        val desiredIds: List<Long>,
+        val byId: LinkedHashMap<Long, SearchSong>,
+        val hasTrackIds: Boolean,
+    )
+
+    private fun fetchPlaylistBase(playlistId: Long, owner: Job? = null): PlaylistDetailBase {
         val authenticated = NeteaseSessionStore.containsMusicU(cookieProvider())
         val response = eapi(
             uri = "/api/v6/playlist/detail",
@@ -328,6 +368,7 @@ class NeteaseLibraryClient(
                 .put("n", 100)
                 .put("s", 8),
             authenticated = authenticated,
+            owner = owner,
         )
         val playlist = response.optJSONObject("playlist")
             ?: throw IOException("网易云没有返回歌单详情")
@@ -347,6 +388,13 @@ class NeteaseLibraryClient(
         for (index in 0 until initialTracks.length()) {
             parseSong(initialTracks.optJSONObject(index))?.let { byId[it.id] = it }
         }
+        return PlaylistDetailBase(summary, desiredIds, byId, playlist.optJSONArray("trackIds") != null)
+    }
+
+    fun playlistDetailBlocking(playlistId: Long): NeteasePlaylistDetail {
+        val base = fetchPlaylistBase(playlistId)
+        val desiredIds = base.desiredIds
+        val byId = base.byId
         val missing = desiredIds.filterNot(byId::containsKey)
         if (missing.isNotEmpty()) {
             missing.chunked(100).forEach { page ->
@@ -358,7 +406,7 @@ class NeteaseLibraryClient(
         } else {
             byId.values.toList()
         }
-        return NeteasePlaylistDetail(summary, songs)
+        return NeteasePlaylistDetail(base.summary, songs)
     }
 
     fun songDetailsBlocking(ids: List<Long>, owner: Job? = null): List<SearchSong> {
@@ -414,6 +462,7 @@ class NeteaseLibraryClient(
             playCount = value.optLong("playCount", 0L).coerceAtLeast(0L),
             description = description,
             subscribed = if (value.has("subscribed")) value.optBoolean("subscribed") else null,
+            specialType = value.optInt("specialType", -1).takeIf { it >= 0 },
             copywriter = value.optString("copywriter").takeIf { it.isNotBlank() && it != "null" },
         )
     }

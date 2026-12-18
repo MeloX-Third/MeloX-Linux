@@ -71,15 +71,15 @@ class NeteaseLibrarySectionsTest {
         assertEquals(listOf("/eapi/user/playlist"), requests.toList())
     }
 
-    @Test fun likedSongsDoNotDependOnPlaylistsOrHistoryAndRetainIdOrder() = runBlocking {
+    @Test fun likedSongsWithNoSystemPlaylistRetainLikeOrderAndDoNotReadHistory() = runBlocking {
         assertEquals(listOf(1002L, 1001L), client.likedSongs(42).map { it.id })
-        assertEquals(listOf("/eapi/song/like/get", "/weapi/v3/song/detail"), requests.toList())
+        assertEquals(listOf("/eapi/user/playlist", "/eapi/song/like/get", "/weapi/v3/song/detail"), requests.toList())
     }
 
     @Test fun genuinelyEmptyFavoritesDoNotFetchSongDetails() = runBlocking {
         empty = true
         assertTrue(client.likedSongs(42).isEmpty())
-        assertEquals(listOf("/eapi/song/like/get"), requests.toList())
+        assertEquals(listOf("/eapi/user/playlist", "/eapi/song/like/get"), requests.toList())
     }
 
     @Test fun leavingPlaylistsCancelsActualHttpCall() = runBlocking {
