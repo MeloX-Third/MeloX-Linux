@@ -128,6 +128,16 @@ class NeteaseMusicOperationsClient(
         Unit
     }
 
+    /** Migration never retries an ambiguous append; the user can inspect the acknowledged count. */
+    internal suspend fun addSongToPlaylistOnce(songId: Long, playlistId: Long) = withContext(Dispatchers.IO) {
+        val spec = neteasePlaylistMutationSpec(songId, playlistId, "add")
+        ensureLoggedIn()
+        eapi("/api/v1/playlist/manipulate/tracks", JSONObject().put("op", spec.operation)
+            .put("pid", spec.playlistId).put("trackIds", JSONArray().put(spec.songId.toString()).toString())
+            .put("imme", "true"), true)
+        Unit
+    }
+
     suspend fun createPlaylist(name: String, privatePlaylist: Boolean): NeteasePlaylistSummary =
         withContext(Dispatchers.IO) {
             val spec = neteasePlaylistCreateSpec(name, privatePlaylist)

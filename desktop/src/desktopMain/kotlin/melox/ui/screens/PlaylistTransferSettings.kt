@@ -92,7 +92,7 @@ internal fun <S : Any, P : Any> PlaylistTransferContent(
 }
 
 @Composable
-private fun TransferPager(page: Int, size: Int, perPage: Int, select: (Int) -> Unit) {
+internal fun TransferPager(page: Int, size: Int, perPage: Int, select: (Int) -> Unit) {
     Row {
         TextButton(enabled = page > 0, onClick = { select(page-1) }) { Text("上页") }
         Text("${page+1} / ${(size+perPage-1)/perPage}")
