@@ -96,6 +96,8 @@ internal fun PinnedStorageSettings() {
         }
     }
     Spacer(Modifier.height(18.dp))
+    ManualDownloadFolderSettings()
+    Spacer(Modifier.height(18.dp))
     SettingsGlassGroup {
         SettingsToggleRow("settings_storage_download_lyrics", "download_lyrics", true)
         SettingsExternalToggleRow(pinnedString("settings_storage_auto_cache"), autoCache, "downloads_auto_cache") {
