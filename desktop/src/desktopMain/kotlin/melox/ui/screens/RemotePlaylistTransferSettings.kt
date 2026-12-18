@@ -30,6 +30,8 @@ internal fun PlaylistTransferHub(exportService: () -> NeteasePlaylistExport = { 
 internal fun NeteaseExportContent(service: NeteasePlaylistExport) {
     val scope = rememberCoroutineScope()
     var lists by remember { mutableStateOf(emptyList<LocalPlaylist>()) }
+    var cloud by remember { mutableStateOf(emptyList<JellyfinExportChoice>()) }
+    var cloudPage by remember { mutableIntStateOf(0) }
     var listPage by remember { mutableIntStateOf(0) }
     var plan by remember { mutableStateOf<ExportPreview?>(null) }
     var receipt by remember { mutableStateOf<ExportReceipt?>(null) }
@@ -48,9 +50,19 @@ internal fun NeteaseExportContent(service: NeteasePlaylistExport) {
             if (items.isEmpty() && !review) message="未找到本地歌单，请先在音乐库创建。"
         } catch (_: Exception) { review=true; message="无法读取迁移记录。为避免重复写入，暂不提交。" }
     }
+    fun beginRead(status:String, read:suspend ()->Unit) {
+        if (busy || saving || review) return
+        busy=true; plan=null; page=0; message=status
+        job=scope.launch {
+            try { read() }
+            catch(e:CancellationException){ throw e }
+            catch(_:Exception){ message="未能读取。请确认来源及目标的登录状态、网络连接和歌单总数，再重新预览。" }
+            finally { busy=false }
+        }
+    }
     DisposableEffect(Unit) { onDispose { stop.set(true) } }
     Column(Modifier.fillMaxWidth().testTag("transfer-export"),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        Text("本地歌单 → 网易云私密歌单")
+        Text("本地或 Jellyfin 歌单 → 网易云私密歌单")
         Text("预览会把曲名和首位艺人发送到网易云搜索，不发送文件；只有点击确认才会创建私密歌单。同一首网易云歌曲只添加一次。")
         receipt?.let { r ->
             Text("上次提交：已确认 ${r.confirmed}/${r.total} 首" +
@@ -66,21 +78,29 @@ internal fun NeteaseExportContent(service: NeteasePlaylistExport) {
         if (!review) {
             lists.drop(listPage*8).take(8).forEach { list ->
                 TextButton(enabled=!busy && !saving,onClick={
-                    if (busy || saving) return@TextButton
-                    busy=true; plan=null; message="正在搜索，请稍候…"; page=0
-                    job=scope.launch {
-                        try { plan=service.preview(list); message="" }
-                        catch (e:CancellationException) { throw e }
-                        catch (_:Exception) { message="预览失败。请检查网易云登录状态、网络或本地歌单。" }
-                        finally { busy=false }
-                    }
+                    beginRead("正在搜索，请稍候…") { plan=service.preview(list); message="" }
                 }) { Text("搜索匹配并预览："+list.name) }
             }
             if (lists.size>8) TransferPager(listPage,lists.size,8){listPage=it}
+            TextButton(enabled=!busy && !saving, onClick={
+                beginRead("正在读取 Jellyfin 歌单列表…") {
+                    cloud=emptyList(); cloudPage=0; cloud=service.jellyfinLists()
+                    message=if(cloud.isEmpty()) "Jellyfin 没有可读取的歌单。" else ""
+                }
+            },modifier=Modifier.testTag("transfer-export-jellyfin")) { Text("读取 Jellyfin 歌单（只读）") }
+            if (cloud.isNotEmpty()) {
+                Text("选择后将整张歌单的曲名和首位艺人发给网易云搜索，不发送 Jellyfin 地址、账号或文件。")
+                cloud.drop(cloudPage*8).take(8).forEach { choice ->
+                    TextButton(enabled=!busy && !saving,onClick={
+                        beginRead("正在读取和匹配…") { plan=service.preview(choice); message="" }
+                    }) { Text("预览 Jellyfin："+choice.list.title) }
+                }
+                if(cloud.size>8) TransferPager(cloudPage,cloud.size,8){cloudPage=it}
+            }
         }
         if (busy) TextButton(onClick={job?.cancel(); plan=null; message="已取消预览，未提交。" }) {Text("取消预览")}
         plan?.let { p ->
-            Text("${p.plan.name}：${p.plan.rows.size} 首，${p.uniqueSongIds.size} 首不同匹配，${p.plan.rows.size-p.plan.matched} 首未匹配。")
+            Text("${p.plan.name}：共 ${p.plan.rows.size} 项，可添加 ${p.uniqueSongIds.size} 首（已去重），${p.plan.rows.size-p.plan.matched} 项未匹配。")
             p.plan.rows.drop(page*10).take(10).forEach { row ->
                 Text((row.local?.let { "已匹配：${it.title}" } ?: "未匹配")+" · "+row.original.title+" / "+row.original.artist)
             }

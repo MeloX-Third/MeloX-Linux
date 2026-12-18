@@ -61,7 +61,7 @@ internal class NeteasePrivateDestination(
         mutations(identity).addSongToPlaylistOnce(song, playlist)
 }
 
-data class ExportPreview(val identity: String, val plan: LocalTransferPlan) {
+data class ExportPreview(val identity: String, val plan: LocalTransferPlan, val sourceBinding: String? = null) {
     val uniqueSongIds = plan.rows.mapNotNull { it.local?.key?.toLongOrNull()?.takeIf { id -> id > 0L } }.distinct()
 }
 enum class ExportPhase { Creating, Adding, Stopped, Unknown, Done }
@@ -74,6 +74,7 @@ class NeteasePlaylistExport(
     private val remote: PrivatePlaylistDestination = NeteasePrivateDestination(),
     private val files: LocalMusicRepository = LocalMusicRepository(),
     private val prefs: MeloXPreferences = getPreferences("melox_playlist_export_receipt"),
+    private val jellyfin: JellyfinExportSource = JellyfinExportSource(),
 ) {
     private companion object { val lock = Any(); val active = mutableSetOf<String>() }
     fun lists() = files.playlists()
@@ -100,31 +101,42 @@ class NeteasePlaylistExport(
         val current = files.playlists().singleOrNull { it.id == list.id } ?: error("本地歌单已移除")
         require(current == list) { "本地歌单已修改" }
         val index = files.tracks().associateBy { it.fileKey }
-        val cache = mutableMapOf<TransferTrack,TransferTrack?>()
-        val entries = current.trackKeys.map { key ->
-            ensureActive()
-            val item = index[key]
-            if (item == null) TransferRow(TransferTrack(key,"本地条目已移除","",null),null) else {
-                val t = TransferTrack(key,item.title,item.artist.substringBefore(" / "),item.durationMs)
-                if (t !in cache) {
-                    check(id==remote.identity()) { "账号已变更" }
-                    cache[t] = if (t.title.isBlank() || t.artist.isBlank()) null else {
-                        val candidates=remote.find(t.title,t.artist).filter { (it.key.toLongOrNull() ?: 0L)>0 }
-                        LocalPlaylistTransfer.preview("match",listOf(t),candidates).rows.single().local
-                    }
+        val source = current.trackKeys.map { key -> index[key]?.let { item ->
+            TransferTrack(key,item.title,item.artist.substringBefore(" / "),item.durationMs)
+        } ?: TransferTrack(key,"本地条目已移除","",null) }
+        match(current.name,source,id,null)
+    }
+
+    suspend fun jellyfinLists() = jellyfin.lists()
+
+    suspend fun preview(choice: JellyfinExportChoice): ExportPreview = withContext(Dispatchers.IO) {
+        val id=remote.identity()
+        val tracks=jellyfin.tracks(choice)
+        match(choice.list.title,tracks,id,choice.sourceBinding)
+    }
+
+    private suspend fun match(name:String, tracks:List<TransferTrack>, id:String, binding:String?): ExportPreview {
+        fun checkSessions() { check(id==remote.identity()) { "网易云账号已变更" }; binding?.let(jellyfin::verify) }
+        val cache=mutableMapOf<TransferTrack,TransferTrack?>()
+        val entries=tracks.map { t ->
+            currentCoroutineContext().ensureActive(); checkSessions()
+            if (t !in cache) {
+                cache[t] = if(t.title.isBlank() || t.artist.isBlank()) null else {
+                    val candidates=remote.find(t.title,t.artist).filter { (it.key.toLongOrNull() ?: 0L)>0 }
+                    LocalPlaylistTransfer.preview("match",listOf(t),candidates).rows.single().local
                 }
-                TransferRow(t,cache[t])
             }
+            TransferRow(t,cache[t])
         }
-        check(id==remote.identity())
-        ExportPreview(id,LocalTransferPlan(UUID.randomUUID().toString(),list.name,entries))
+        checkSessions()
+        return ExportPreview(id,LocalTransferPlan(UUID.randomUUID().toString(),name,entries),binding)
     }
 
     suspend fun submit(p: ExportPreview, stop: AtomicBoolean): ExportReceipt = withContext(Dispatchers.IO) {
         ensureActive()
         val ids=p.uniqueSongIds
         require(ids.isNotEmpty())
-        check(remote.identity()==p.identity)
+        check(remote.identity()==p.identity); p.sourceBinding?.let(jellyfin::verify)
         var r=ExportReceipt(p.plan.operationId,ExportPhase.Creating,null,0,ids.size)
         synchronized(lock) {
             val previous=lastReceipt()
@@ -138,6 +150,8 @@ class NeteasePlaylistExport(
             for (song in ids) {
                 ensureActive()
                 if (stop.get() || remote.identity()!=p.identity) return@withContext remember(r.copy(phase=ExportPhase.Stopped))
+                if (p.sourceBinding != null && runCatching { jellyfin.verify(p.sourceBinding) }.isFailure)
+                    return@withContext remember(r.copy(phase=ExportPhase.Stopped))
                 remote.appendOnce(requireNotNull(r.listId),song,p.identity)
                 r=remember(r.copy(confirmed=r.confirmed+1))
             }

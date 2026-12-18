@@ -45,9 +45,9 @@ class DesktopPlaylistTransfer(
         items.values.toList()
     }
 
-    suspend fun preview(source: MusicSource, list: MusicPlaylistSummary): LocalTransferPlan = withContext(Dispatchers.IO) {
+    internal suspend fun readTracks(source: MusicSource, list: MusicPlaylistSummary): List<TransferTrack> = withContext(Dispatchers.IO) {
         require(source in sources && list.id.source == source)
-        val tracks = if (source == MusicSource.Netease) {
+        if (source == MusicSource.Netease) {
             val detail = netease.playlistDetail(list.id.value.toLong())
             check(detail.summary.id.toString() == list.id.value)
             check(detail.songs.size >= detail.summary.trackCount) { "音源未返回整张歌单，请稍后重试" }
@@ -57,21 +57,30 @@ class DesktopPlaylistTransfer(
             buildList {
                 var page = 1
                 val seen = hashSetOf<List<MusicResourceId>>()
+                var declaredTotal: Long? = null
                 do {
                     ensureActive()
                     val result = provider.playlistDetail(list, page++, 50)
                     require(result.summary.id == list.id && result.tracks.all { it.id.source == source })
+                    result.total?.let { current ->
+                        check(current >= 0L && (declaredTotal == null || declaredTotal == current)) { "歌单总数在读取期间变更" }
+                        declaredTotal = current
+                    }
                     val ids = result.tracks.map { it.id }
                     val more = result.total?.let { size.toLong() + ids.size < it } ?: (ids.size == 50)
                     check(!more || (ids.isNotEmpty() && seen.add(ids))) { "曲目分页未前进" }
                     result.tracks.forEach { add(TransferTrack(it.id.value, it.title, it.artists.firstOrNull()?.name.orEmpty(), it.durationMs)) }
                     if (!more) {
-                        check(result.total?.let { size.toLong() >= it } != false) { "音源未返回整张歌单，请重试" }
+                        check(declaredTotal?.let { size.toLong() == it } != false) { "音源未返回整张歌单，请重试" }
                         break
                     }
                 } while (true)
             }
         }
+    }
+
+    suspend fun preview(source: MusicSource, list: MusicPlaylistSummary): LocalTransferPlan = withContext(Dispatchers.IO) {
+        val tracks = readTracks(source,list)
         val owner = currentCoroutineContext()
         LocalPlaylistTransfer.preview(list.title, tracks, localSnapshot()) { owner.ensureActive() }
     }
