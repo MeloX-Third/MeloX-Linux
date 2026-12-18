@@ -199,6 +199,10 @@ class PlaybackLinkTest {
         root.mkdirs()
         val folder = java.io.File(root, "decoder")
         folder.mkdirs()
+        // Reproduce the actual decoder resource layout, including its integrity manifest.
+        requireNotNull(loader?.getResourceAsStream("decoder/manifest.json")).use { input ->
+            java.io.File(folder, "manifest.json").outputStream().use { output -> input.copyTo(output) }
+        }
         val binary = java.io.File(folder, java.io.File(name).name)
         binary.writeBytes(bytes)
         binary.setExecutable(true)

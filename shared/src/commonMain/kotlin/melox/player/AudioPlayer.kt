@@ -616,9 +616,18 @@ internal object FfmpegLocator {
                 return previous.file
             }
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        input.use { stream -> java.security.DigestInputStream(stream, digest).use { it.copyTo(java.io.OutputStream.nullOutputStream()) } }
-        val hash = digest.digest()
+        val packed = input.use(BundledDecoderIdentity::observe)
+        if (name == "decoder/ffmpeg" || name == "decoder/ffmpeg.exe") {
+            val manifest = loader.getResourceAsStream("decoder/manifest.json")?.use {
+                val bytes = it.readNBytes(8193)
+                if (bytes.size <= 8192) bytes.decodeToString() else null
+            }
+            if (manifest == null || !BundledDecoderIdentity.matches(name, packed, manifest)) {
+                logDebug("AudioPlayer", "Bundled decoder does not match its manifest; check Git LFS and repackage")
+                return null
+            }
+        }
+        val hash = packed.sha256
         fun matches(file: File): Boolean = file.isFile && file.inputStream().use { stream ->
             val check = java.security.MessageDigest.getInstance("SHA-256")
             java.security.DigestInputStream(stream, check).use { it.copyTo(java.io.OutputStream.nullOutputStream()) }
