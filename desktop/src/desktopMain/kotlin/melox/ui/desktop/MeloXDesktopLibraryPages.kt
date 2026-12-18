@@ -82,6 +82,8 @@ internal fun MeloXDesktopDownloads() {
     val store = remember { MeloXDownloadStore.instance() }
     val providers = remember { MeloXProviderDownloadStore.get() }
     val songs = store.downloadedSongs + providers.downloads.map { MeloXLegacyUiBridge.track(it.track) }
+    var exportMessage by remember { mutableStateOf<String?>(null) }
+    val exportSongs = melox.ui.screens.rememberDownloadExporter { exportMessage = it }
     var deleting by remember { mutableStateOf<SearchSong?>(null) }
     DesktopLibrarySongs("ui.navigation.downloads", songs, tag = "desktop-downloads", headerActions = {
         DesktopDialogButton("ui.common.play_all", songs.isNotEmpty(), "desktop-downloads-play") { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } }
@@ -96,7 +98,10 @@ internal fun MeloXDesktopDownloads() {
                 }
             } }
         }
-    }, rowActions = { song -> DesktopSettingsButton(desktopString("ui.downloads.delete"), Modifier.testTag("desktop-download-remove:${song.id}"), destructive = true) { deleting = song } })
+    }, rowActions = { song ->
+        DesktopSettingsButton(desktopString("ui.downloads.export.action"), Modifier.testTag("desktop-download-export:${song.id}")) { exportSongs(listOf(song)) }
+        DesktopSettingsButton(desktopString("ui.downloads.delete"), Modifier.testTag("desktop-download-remove:${song.id}"), destructive = true) { deleting = song } })
+    exportMessage?.let { DesktopMessageDialog("ui.downloads.export.action", it, { exportMessage = null }) }
     deleting?.let { song -> DesktopMessageDialog("ui.downloads.delete", song.name, { deleting = null }, confirmKey = "ui.downloads.delete", onConfirm = {
         song.providerTrack?.let { providers.remove(it.id) } ?: store.remove(song.id)
         deleting = null

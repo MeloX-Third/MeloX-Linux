@@ -85,15 +85,9 @@ internal fun MeloXLibraryDownloadsPage() {
         else browseGroup?.let { browseGroups[it].orEmpty() }.orEmpty()
     }
 
-    fun exportSelected() {
-        if (selectedIds.isEmpty()) return
-        downloads.exportToMusicLibrary(selectedIds) { result ->
-            exportMessage = result.fold(
-                onSuccess = { "已导出 $it 首到 Music/MeloX" },
-                onFailure = { it.message ?: "导出失败" },
-            )
-        }
-    }
+    val exportSongs = rememberDownloadExporter { exportMessage = it }
+    fun exportSelected() = exportSongs(downloads.downloadedSongs.filter { it.id in selectedIds })
+
 
     when (page) {
         MeloXDownloadsPage.Root -> LazyColumn(

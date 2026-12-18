@@ -280,21 +280,7 @@ class MeloXDownloadStore private constructor() {
         storageCommands.trySend(StorageCommand.Reset)
     }
 
-    fun exportToMusicLibrary(songIds: Set<Long>, onComplete: (Result<Int>) -> Unit = {}) {
-        if (songIds.isEmpty()) return
-        storageScope.launch {
-            val result = runCatching {
-                songIds.mapNotNull(downloadsBySongId::get).count { record ->
-                    exportRecordToMediaStore(record)
-                    true
-                }
-            }
-            withContext(Dispatchers.Main) {
-                result.exceptionOrNull()?.let { errorMessage = it.message ?: "导出到系统音乐库失败" }
-                onComplete(result)
-            }
-        }
-    }
+
 
     fun repairStorage(onComplete: (Result<MeloXStorageRepairResult>) -> Unit = {}) {
         storageScope.launch {
@@ -343,16 +329,7 @@ class MeloXDownloadStore private constructor() {
         errorMessage = null
     }
 
-    private fun exportRecordToMediaStore(record: MeloXDownloadedSong): String {
-        // Desktop has no MediaStore; export to the downloads directory instead.
-        val source = File(directory, record.fileName)
-        if (!source.isFile) throw IOException("《${record.song.name}》的本地文件已丢失")
-        val target = File(directory, "${record.song.id}.${source.extension}")
-        if (source.absolutePath != target.absolutePath) {
-            source.copyTo(target, overwrite = true)
-        }
-        return target.absolutePath
-    }
+
 
     private suspend fun download(song: SearchSong, quality: MusicQuality) {
         val temp = File(directory, "${song.id}.part")
