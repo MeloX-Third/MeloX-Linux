@@ -300,12 +300,13 @@ class MeloXDesktopPlayer internal constructor(
     recommendationSource: DesktopAutoplaySource = DesktopAutoplaySource(),
     private val isOnline: () -> Boolean = MeloXNetworkAvailability::isOnline,
     private val isDownloaded: (SearchSong) -> Boolean = ::isDesktopSongDownloaded,
+    private val saveAnchoredPosition: ((Int,Long,String) -> Unit)? = null,
 ) {
     constructor() : this(null, { start ->
         AudioPlayer.play(start.request.uri, start.track, start.request.headers, start.positionMs,
             start.durationMs, playWhenReady = start.playWhenReady, onEnded = start.onEnded, onFailure = start.onFailure)
     }, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), Dispatchers.IO,
-        MeloXPlaybackQueueStore::save, MeloXPlaybackQueueStore::savePosition)
+        MeloXPlaybackQueueStore::save, { _,_ -> }, saveAnchoredPosition=MeloXPlaybackQueueStore::savePosition)
 
     var onFailure: ((Throwable) -> Unit)? = null
     var currentMediaItemIndex: Int = -1
@@ -400,11 +401,13 @@ class MeloXDesktopPlayer internal constructor(
             while (isActive) {
                 delay(2_000)
                 if (PlaybackCommands.playerController() == this@MeloXDesktopPlayer && items.isNotEmpty()) {
-                    if (AudioPlayer.currentTrack.value != null) {
-                        currentPosition = AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
+                    val entry=items.getOrNull(currentMediaItemIndex)
+                    if(entry!=null && sampleOwnedClock()) {
+                        val save=saveAnchoredPosition
+                        if(save!=null) save(currentMediaItemIndex,currentPosition,entry.entryId)
+                        else savePosition(currentMediaItemIndex,currentPosition)
+                        MeloXLastPlaybackStore.savePosition(currentPosition)
                     }
-                    savePosition(currentMediaItemIndex, currentPosition)
-                    MeloXLastPlaybackStore.savePosition(currentPosition)
                 }
             }
         }
@@ -423,13 +426,17 @@ class MeloXDesktopPlayer internal constructor(
         }
     }
 
-    internal fun persistSnapshot() {
-        // A queue can be installed before prepare; don't overwrite its restored position.
-        val entry = items.getOrNull(currentMediaItemIndex)
-        val selected = AudioPlayer.currentTrack.value
-        if (entry != null && selected != null && classicQueueIndex(listOf(entry.song), 0, selected) == 0) {
-            currentPosition = AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
-        }
+    private fun sampleOwnedClock(): Boolean {
+        val entry=items.getOrNull(currentMediaItemIndex) ?: return false
+        val selected=AudioPlayer.currentTrack.value ?: return false
+        if(deferredRestore || playingEntryId!=entry.entryId || classicQueueIndex(listOf(entry.song),0,selected)!=0) return false
+        currentPosition=AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
+        return true
+    }
+
+    /** Immediately preserve explicit seek and paused/restored positions, not the previous decoder's clock. */
+    internal fun persistSnapshot(sampleClock:Boolean=true) {
+        if(sampleClock) sampleOwnedClock()
         saveSnapshot(this)
     }
 
@@ -512,6 +519,8 @@ class MeloXDesktopPlayer internal constructor(
         autoplay.cancel()
         resetFailureRecovery()
         awaitingAutoplay = false
+        playingEntryId=null
+        currentResolved=null
         this.items.clear()
         this.items.addAll(items)
         mediaItemCount = this.items.size
@@ -758,7 +767,7 @@ class MeloXDesktopPlayer internal constructor(
         actionRevision += 1
         playWhenReady = false
         awaitingAutoplay = false
-        currentPosition = AudioPlayer.getCurrentPositionMs()
+        sampleOwnedClock()
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Pause)
         AudioPlayer.pause()
         cancelMix()
@@ -852,7 +861,7 @@ class MeloXDesktopPlayer internal constructor(
         pendingSeekMs = target
         AudioPlayer.seekTo(target)
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Seek)
-        persistSnapshot()
+        persistSnapshot(sampleClock=false)
     }
 
     fun seekToIndex(index: Int, startPositionMs: Long = 0L) {
