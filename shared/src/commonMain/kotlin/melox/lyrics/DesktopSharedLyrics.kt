@@ -1,6 +1,8 @@
 package melox.lyrics
 
 import java.io.IOException
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +25,7 @@ data class SharedSongQuery(val title: String, val artist: String, val durationMs
 }
 
 sealed class SharedReadResult {
-    data class Hit(val document: LyricsDocument, val cached: Boolean = false) : SharedReadResult()
+    data class Hit(val document: LyricsDocument, val cached: Boolean = false, val versionToken: String? = null) : SharedReadResult()
     data object Miss : SharedReadResult()
     data object Unavailable : SharedReadResult()
 }
@@ -37,7 +39,7 @@ class DesktopSharedLyrics internal constructor(
 ) {
     // The media identity is used only for local cache ownership. It must never go on the wire.
     private data class CacheKey(val mediaIdentity: String, val query: SharedSongQuery)
-    private data class Cached(val value: LyricsDocument, val at: Long)
+    private data class Cached(val value: SharedReadResult.Hit, val at: Long)
     private val cache = object : LinkedHashMap<CacheKey, Cached>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, Cached>?): Boolean = size > 24
     }
@@ -71,7 +73,7 @@ class DesktopSharedLyrics internal constructor(
                     return@start
                 }
                 cache[key]?.takeIf { (now() - it.at) in 0L..TimeUnit.MINUTES.toNanos(10) }?.let {
-                    cont.resume(SharedReadResult.Hit(it.value, cached = true))
+                    cont.resume(it.value.copy(cached = true))
                     return@start
                 }
                 val call = client.newCall(request)
@@ -90,7 +92,7 @@ class DesktopSharedLyrics internal constructor(
                             if (!cont.isActive || observedGeneration != epoch.value) {
                                 return@complete SharedReadResult.Unavailable
                             }
-                            if (result is SharedReadResult.Hit) cache[key] = Cached(result.document, now())
+                            if (result is SharedReadResult.Hit) cache[key] = Cached(result, now())
                             result
                         }
                         cont.resume(accepted)
@@ -106,7 +108,7 @@ class DesktopSharedLyrics internal constructor(
                                 else -> {
                                     val source = r.body.source()
                                     if (r.body.contentLength() > MAX_BYTES || source.request(MAX_BYTES + 1L)) SharedReadResult.Unavailable
-                                    else decode(JSONObject(source.readUtf8()), query.durationMs)?.let { SharedReadResult.Hit(it) } ?: SharedReadResult.Miss
+                                    else decodeHit(JSONObject(source.readUtf8()), query.durationMs)
                                 }
                             }
                         } } catch (_: Exception) { SharedReadResult.Unavailable }
@@ -123,6 +125,21 @@ class DesktopSharedLyrics internal constructor(
             DesktopSharedLyrics("https://mapi.lladlam.top/v1/lyrics".toHttpUrl(), OkHttpClient.Builder()
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
                 .callTimeout(2500, TimeUnit.MILLISECONDS).build())
+        }
+
+        internal fun decodeHit(json: JSONObject, durationMs: Long): SharedReadResult {
+            val document = decode(json, durationMs) ?: return SharedReadResult.Miss
+            // Android associates the first listed version with the displayed shared document.
+            // Persist neither the service key nor song/track metadata. Missing identity is not a guess.
+            val key = json.opt("key") as? String
+            val hash = json.optJSONArray("versions")?.optJSONObject(0)?.opt("contentHash") as? String
+            val token = if (key != null && hash != null && key.length in 1..512 && hash.length in 1..256 &&
+                key.isNotBlank() && hash.isNotBlank() && key.none(Char::isISOControl) && hash.none(Char::isISOControl)
+            ) {
+                val bytes = "${key.length}:$key$hash".toByteArray(Charsets.UTF_8)
+                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+            } else null
+            return SharedReadResult.Hit(document, versionToken = token)
         }
 
         internal fun decode(json: JSONObject, durationMs: Long): LyricsDocument? {

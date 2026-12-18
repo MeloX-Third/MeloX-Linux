@@ -156,6 +156,40 @@ class SharedReadTest {
         } finally { release.countDown(); s.stop(0); threads.shutdownNow() }
     }
 
+    @Test fun versionTokenIsOpaqueAndFailsClosedWithoutValidReference() {
+        fun hit(extra: String) = DesktopSharedLyrics.decodeHit(JSONObject(body.dropLast(1) + extra + "}"), 3000) as SharedReadResult.Hit
+        val a = hit(""","key":"service fixture","versions":[{"contentHash":"fixture-v1"}]""")
+        val b = hit(""","key":"service fixture","versions":[{"contentHash":"fixture-v2"}]""")
+        assertTrue(a.versionToken!!.matches(Regex("[0-9a-f]{64}")))
+        assertEquals(a.versionToken, hit(""","key":"service fixture","versions":[{"contentHash":"fixture-v1"}]""").versionToken)
+        assertNotEquals(a.versionToken, b.versionToken)
+        assertNotEquals(a.versionToken, hit(""","key":"another key","versions":[{"contentHash":"fixture-v1"}]""").versionToken)
+        assertNull(hit("").versionToken)
+        assertNull(hit(""","key":"x","versions":[{"contentHash":57}]""").versionToken)
+        assertNull(hit(""","key":"x","versions":[{"contentHash":"  "}]""").versionToken)
+        assertNull(hit(""","key":"x","versions":[{"contentHash":"new\nline"}]""").versionToken)
+        assertNull(hit(""","key":"x","versions":[{"contentHash":"${"x".repeat(257)}"}]""").versionToken)
+    }
+
+    @Test fun cachedHitKeepsReferenceButNeverSendsItOnWire() = runBlocking {
+        val requests = CopyOnWriteArrayList<String>()
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1",0), 0)
+        s.createContext("/") { ex ->
+            requests += ex.requestMethod + " " + ex.requestURI.rawQuery
+            val bytes = (body.dropLast(1) + ""","key":"service-only","versions":[{"contentHash":"nothing-outgoing"}]}""").toByteArray()
+            ex.sendResponseHeaders(200, bytes.size.toLong()); ex.responseBody.use { it.write(bytes) }
+        }
+        s.start()
+        try {
+            val c = client("http://127.0.0.1:${s.address.port}/")
+            val first = c.lookup(query, "local-ui-test") as SharedReadResult.Hit
+            val fromCache = c.lookup(query, "local-ui-test") as SharedReadResult.Hit
+            assertNotNull(first.versionToken)
+            assertEquals(first.copy(cached = true), fromCache)
+            assertEquals(listOf("GET title=Synthetic%20%26%20One&artist=Fixture%20Artist&duration=3000"), requests)
+        } finally { s.stop(0) }
+    }
+
     @Test fun visibleUpgradePreservesTranslationsAndDoesNotOverrideManualOrAuthored() {
         val cand=DesktopSharedLyrics.decode(JSONObject(body),query.durationMs)!!
         val base=LyricsDocument(listOf(LyricLine(timeMs=100,text="Example",translation="译")),quality=LyricQuality.LineSynchronized)

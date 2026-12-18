@@ -1,9 +1,13 @@
 package melox.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -87,22 +91,99 @@ internal fun VisibleSharedLyrics(
         ensureActive()
         if (SharedLyricReadPreference.enabled && client.generation.value == generation) result = reply
     }
+    val hit = result as? SharedReadResult.Hit
+    val token = hit?.versionToken
+    val hidden = token != null && token in SharedLyricHiddenVersionPreference.tokens
     val preference = requestedLyricPreference()
     val base = state.document
     val preferShared = SharedLyricReadPreference.preferShared
-    val selected = remember(base, result, preference, bound, preferShared) {
-        chooseSharedLyrics(base, (result as? SharedReadResult.Hit)?.document, bound, preferShared)
+    val selected = remember(base, hit, hidden, preference, bound, preferShared) {
+        if (hidden) null else chooseSharedLyrics(base, hit?.document, bound, preferShared)
             ?.let { MeloXLyricScriptConverter.convert(LyricTimelineProcessor.process(it), preference.script) }
     }
     val status = when (val current = result) {
         null -> "pending"
-        is SharedReadResult.Hit -> if (selected != null) { if (current.cached) "cached" else "hit" } else "kept"
+        is SharedReadResult.Hit -> when {
+            hidden -> "hidden_on_device"
+            selected == null -> "kept"
+            current.cached -> "cached"
+            else -> "hit"
+        }
         SharedReadResult.Miss -> "miss"
         SharedReadResult.Unavailable -> "unavailable"
     }
     Column(modifier.fillMaxSize()) {
-        Text(desktopString("ui.shared_lyrics.$status"), Modifier.testTag("shared-lyrics-status:$status").padding(horizontal = 12.dp, vertical = 2.dp),
-            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (token != null && (selected != null || hidden)) {
+            key(id, generation, token) { ReviewLocalSharedVersion(token, hidden, status) }
+        } else {
+            SharedLyricReadStatus(status, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        }
         CompositionLocalProvider(LocalSharedLyricDocument provides selected) { content(Modifier.weight(1f).fillMaxWidth()) }
+    }
+}
+
+/** An explicit, reversible local display choice; there is no uploader or report transport here. */
+private object SharedLyricHiddenVersionPreference {
+    private const val KEY = "desktop_hidden_versions"
+    private fun prefs() = getPreferences("melox_shared_lyrics")
+    private val digest = Regex("[0-9a-f]{64}")
+    var tokens by mutableStateOf(prefs().getString(KEY, null).orEmpty().take(8192)
+        .split(',').filter(digest::matches).distinct().takeLast(64))
+        private set
+
+    fun set(token: String, hidden: Boolean) {
+        if (!digest.matches(token)) return
+        val updated = if (hidden) ((tokens - token) + token).takeLast(64) else tokens - token
+        if (updated == tokens) return
+        prefs().putString(KEY, updated.joinToString(","))
+        tokens = updated
+    }
+}
+
+@Composable
+private fun SharedLyricReadStatus(status: String, modifier: Modifier = Modifier) {
+    Text(desktopString("ui.shared_lyrics.$status"), modifier.testTag("shared-lyrics-status:$status"),
+        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ReviewLocalSharedVersion(token: String, hidden: Boolean, status: String) {
+    var reviewing by remember { mutableStateOf(false) }
+    // The lyric backdrop may be dark artwork even when the rest of the app is light.
+    // Use an opaque theme surface for readable consent text and input affordances.
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                SharedLyricReadStatus(status, Modifier.weight(1f))
+                if (hidden) {
+                    TextButton(
+                        onClick = { SharedLyricHiddenVersionPreference.set(token, false) },
+                        modifier = Modifier.testTag("shared-version-restore"),
+                    ) { Text(desktopString("ui.shared_lyrics.restore_version")) }
+                } else if (!reviewing) {
+                    TextButton(
+                        onClick = { reviewing = true },
+                        modifier = Modifier.testTag("shared-version-review"),
+                    ) { Text(desktopString("ui.shared_lyrics.review_version")) }
+                }
+            }
+            if (reviewing && !hidden) {
+                Text(desktopString("ui.shared_lyrics.hide_preview"), Modifier.testTag("shared-version-preview"),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row {
+                    TextButton(
+                        onClick = { reviewing = false; SharedLyricHiddenVersionPreference.set(token, true) },
+                        modifier = Modifier.testTag("shared-version-confirm-hide"),
+                    ) { Text(desktopString("ui.shared_lyrics.hide_confirm")) }
+                    TextButton(
+                        onClick = { reviewing = false },
+                        modifier = Modifier.testTag("shared-version-cancel-hide"),
+                    ) { Text(desktopString("ui.shared_lyrics.hide_cancel")) }
+                }
+            }
+        }
     }
 }
