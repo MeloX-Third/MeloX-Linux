@@ -88,6 +88,17 @@ class LocalProvider(
         repository.savePlaylist(current.copy(trackKeys = order))
     }
 
+    /** Compare-and-move interface used by the desktop row menu; never retarget a stale row index. */
+    suspend fun moveAdjacentPlaylistTrack(
+        playlist: melox.music.model.MusicPlaylistSummary,
+        key: String,
+        expectedNeighbor: String,
+        upward: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        require(playlist.id.source == MusicSource.Local) { "Only a local playlist can be reordered here" }
+        repository.moveAdjacentPlaylistTrack(playlist.id.value, key, expectedNeighbor, upward)
+    }
+
     override suspend fun playlistDetail(playlist: melox.music.model.MusicPlaylistSummary, page: Int, pageSize: Int) = withContext(Dispatchers.IO) {
         val current = requirePlaylist(playlist)
         val records = repository.tracks().associateBy { it.fileKey }

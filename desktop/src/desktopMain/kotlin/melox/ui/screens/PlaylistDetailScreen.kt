@@ -1,6 +1,9 @@
 package melox.ui.screens
 
 import melox.ui.desktop.DesktopPlaylistLocation
+import melox.ui.desktop.DesktopLocalPlaylistMove
+import melox.ui.desktop.desktopLocalPlaylistMoves
+import melox.provider.local.LocalProvider
 import melox.music.provider.loadAllPlaylistTracks
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -185,11 +188,21 @@ fun PlaylistDetailScreen(
                 songs, activeTrack?.id, clearFilter = { filter = "" }),
         )
         actionSong?.let { song ->
-            MeloXSongActionsOverlay(song, songs, true, { actionSong = null },
+            val localPlaylist = shown.providerPlaylist?.takeIf { it.id.source == melox.music.model.MusicSource.Local }
+            val moves = if (!loading && error == null) desktopLocalPlaylistMoves(localPlaylist, songs, song, filter) else emptyList()
+            val handleLocalMove: (suspend (DesktopLocalPlaylistMove) -> Unit)? =
+                if (moves.isEmpty() || localPlaylist == null) null else { move ->
+                    val moved = LocalProvider().moveAdjacentPlaylistTrack(localPlaylist, move.itemKey, move.neighborKey, move.upward)
+                    check(moved) { DesktopLocalPlaylistMove.failure(java.util.Locale.getDefault()) }
+                }
+            melox.ui.desktop.MeloXDesktopSongMenu(song, { actionSong = null }, anchor = menuAnchor,
                 sourcePlaylist = if (playlist.providerPlaylist == null) melox.download.MeloXDownloadPlaylistRef(shown.id, shown.name, shown.coverUrl) else null,
                 sourceOwnedPlaylistId = shown.id.takeIf { playlist.providerPlaylist == null && accountUserId != null && shown.creatorUserId == accountUserId },
                 sourceProviderPlaylist = playlist.providerPlaylist,
-                onSourcePlaylistChanged = { refreshRevision++ }, desktopAnchor = menuAnchor)
+                onSourcePlaylistChanged = { refreshRevision++ },
+                localMoves = moves,
+                onLocalMove = handleLocalMove,
+            )
         }
         return
     }

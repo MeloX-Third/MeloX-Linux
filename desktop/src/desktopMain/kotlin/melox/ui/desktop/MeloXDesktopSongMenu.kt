@@ -66,6 +66,8 @@ internal fun MeloXDesktopSongMenu(
     sourceOwnedPlaylistId: Long? = null,
     sourceProviderPlaylist: MusicPlaylistSummary? = null,
     onSourcePlaylistChanged: (() -> Unit)? = null,
+    localMoves: List<DesktopLocalPlaylistMove> = emptyList(),
+    onLocalMove: (suspend (DesktopLocalPlaylistMove) -> Unit)? = null,
 ) = key(song) {
     val scope = rememberCoroutineScope()
     val cookie = remember { { NeteaseSessionStore.readCookie() } }
@@ -183,6 +185,18 @@ internal fun MeloXDesktopSongMenu(
             }
             if (sourceOwnedPlaylistId != null && id != null || sourceProviderPlaylist != null && sync != null) {
                 DesktopSongMenuItem("ui.playlists.remove_song", MeloXSymbol.Trash, "remove", !busy) { menuOpen = false; removing = true }
+            }
+            if (onLocalMove != null && track?.id?.source == MusicSource.Local) {
+                localMoves.forEach { move ->
+                    DesktopSongMenuItem(null, null, if (move.upward) "local-move-up" else "local-move-down",
+                        !busy, label = move.label(java.util.Locale.getDefault())) {
+                        operation {
+                            onLocalMove(move)
+                            onSourcePlaylistChanged?.invoke()
+                            onDismiss()
+                        }
+                    }
+                }
             }
             DesktopMenuDivider()
             DesktopSongMenuItem(if (liked == true) "ui.song.unlike" else "ui.song.like", if (liked == true) MeloXSymbol.StarFill else MeloXSymbol.Star,

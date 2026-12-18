@@ -3,6 +3,14 @@ package melox.ui.screens
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import melox.ui.desktop.DesktopLocalPlaylistMove
+import melox.ui.desktop.desktopLocalPlaylistMoves
+import melox.provider.local.LocalProvider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -136,6 +144,7 @@ internal fun MeloXLibraryPlaylistDetailScreen(
     var isSaved by remember(initialPlaylist.id) { mutableStateOf<Boolean?>(null) }
     var currentUserId by remember(initialPlaylist.id) { mutableStateOf<Long?>(null) }
     var savingPlaylist by remember(initialPlaylist.id) { mutableStateOf(false) }
+    var movingLocalTrack by remember(initialPlaylist.id) { mutableStateOf(false) }
     var palette by remember(initialPlaylist.coverUrl) {
         mutableStateOf(MeloXDetailPalette.LightFallback)
     }
@@ -465,6 +474,28 @@ internal fun MeloXLibraryPlaylistDetailScreen(
                             },
                             onPlayNext = { PlaybackCommands.playNext(song) },
                             onPlayLast = { PlaybackCommands.addToQueue(song) },
+                            localMoveOptions = if (!loading && !movingLocalTrack && sortMode == MeloXPlaylistSortMode.Original)
+                                desktopLocalPlaylistMoves(providerPlaylist, songs, song, searchQuery) else emptyList(),
+                            onLocalMove = { move ->
+                                if (!movingLocalTrack && providerPlaylist != null) {
+                                    movingLocalTrack = true
+                                    scope.launch {
+                                        try {
+                                            val moved = LocalProvider().moveAdjacentPlaylistTrack(
+                                                providerPlaylist, move.itemKey, move.neighborKey, move.upward,
+                                            )
+                                            check(moved) { DesktopLocalPlaylistMove.failure(java.util.Locale.getDefault()) }
+                                            refreshPlaylist()
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (failure: Exception) {
+                                            errorMessage = failure.message ?: DesktopLocalPlaylistMove.failure(java.util.Locale.getDefault())
+                                        } finally {
+                                            movingLocalTrack = false
+                                        }
+                                    }
+                                }
+                            },
                              endAction = if (song.providerTrack?.id?.source?.let { it != melox.music.model.MusicSource.Netease } == true) null else if (ownedPlaylistId != null) {
                                 MeloXSwipeAction("从歌单移除", melox.ui.foundation.MeloXSymbol.Trash, Color(0xFFFF3B30)) {
                                     scope.launch {
@@ -845,6 +876,8 @@ private fun MeloXPlaylistTrackRow(
     onPlayNext: () -> Unit,
     onPlayLast: () -> Unit,
     endAction: MeloXSwipeAction?,
+    localMoveOptions: List<DesktopLocalPlaylistMove>,
+    onLocalMove: (DesktopLocalPlaylistMove) -> Unit,
 ) {
     MeloXSwipeActionRow(
         startActions = listOf(
@@ -884,6 +917,28 @@ private fun MeloXPlaylistTrackRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (localMoveOptions.isNotEmpty()) {
+                var expanded by remember(song.providerTrack?.id) { mutableStateOf(false) }
+                Box {
+                    IconButton(
+                        onClick = { expanded = true },
+                        modifier = Modifier.testTag("compact-playlist-local-reorder").semantics {
+                            contentDescription = melox.ui.desktop.desktopString("ui.common.more")
+                        },
+                    ) {
+                        melox.ui.foundation.MeloXSymbolIcon(melox.ui.foundation.MeloXSymbol.Ellipsis, color = foreground, size = 18)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        localMoveOptions.forEach { move ->
+                            DropdownMenuItem(
+                                text = { Text(move.label(java.util.Locale.getDefault())) },
+                                onClick = { expanded = false; onLocalMove(move) },
+                                modifier = Modifier.testTag(if (move.upward) "compact-local-move-up" else "compact-local-move-down"),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

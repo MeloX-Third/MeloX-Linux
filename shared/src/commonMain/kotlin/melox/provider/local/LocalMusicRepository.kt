@@ -79,9 +79,38 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
     }
 
     fun savePlaylist(playlist: LocalPlaylist) = transaction {
-        val updated = playlists().filterNot { it.id == playlist.id } + playlist
+        writePlaylists(playlists().filterNot { it.id == playlist.id } + playlist)
+    }
+
+    /** Compare the visible neighbor under the same lock as the write, preserving any hidden slots. */
+    internal fun moveAdjacentPlaylistTrack(id: String, key: String, expectedNeighbor: String, upward: Boolean): Boolean = transaction {
+        if (key == expectedNeighbor) return@transaction false
+        val all = playlists()
+        val index = all.indexOfFirst { it.id == id }
+        if (index < 0) return@transaction false
+        val playlist = all[index]
+        val membership = playlist.trackKeys
+        val indexed = tracks().mapTo(hashSetOf()) { it.fileKey }
+        val visible = membership.filter { it in indexed }
+        val from = visible.indexOf(key)
+        val delta = if (upward) -1 else 1
+        if (from < 0 || visible.lastIndexOf(key) != from ||
+            visible.getOrNull(from + delta) != expectedNeighbor ||
+            visible.indexOf(expectedNeighbor) != visible.lastIndexOf(expectedNeighbor)) return@transaction false
+
+        val realFrom = membership.indexOf(key)
+        val realNeighbor = membership.indexOf(expectedNeighbor)
+        val nextKeys = membership.toMutableList().apply {
+            this[realFrom] = expectedNeighbor
+            this[realNeighbor] = key
+        }
+        writePlaylists(all.toMutableList().apply { this[index] = playlist.copy(trackKeys = nextKeys) })
+        true
+    }
+
+    private fun writePlaylists(playlists: List<LocalPlaylist>) {
         val array = JSONArray()
-        updated.forEach { value ->
+        playlists.forEach { value ->
             array.put(
                 JSONObject()
                     .put("id", value.id)
