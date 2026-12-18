@@ -162,6 +162,7 @@ internal class MeloXDualDecodeSession(
                     output.set(line)
                     if (closed.get() || revision.get() != version) continue
                     val blockA = ByteArray(3528); val blockB = ByteArray(3528)
+                    val outputQueue = MeloXPcmQueueBudget()
                     var started = false; var mixing: Prepared? = null; var mixStart = -1L; var mixed = 0L
                     monitor = launch { while (isActive && !closed.get() && revision.get() == version) { publish(); delay(20) } }
                     while (!closed.get() && revision.get() == version) {
@@ -237,6 +238,7 @@ internal class MeloXDualDecodeSession(
                         equalizer.process(blockA, count, volume)
                         val endpoint = line
                         writePcmBlock(endpoint, blockA, count,
+                            queueBudget = outputQueue,
                             isCurrent = { !closed.get() && revision.get() == version },
                             isPaused = paused::get, pauseVersion = pauseVersion::get,
                             startIfPlaying = { synchronized(lock) {

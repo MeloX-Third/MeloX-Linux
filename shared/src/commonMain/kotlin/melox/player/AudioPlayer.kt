@@ -278,7 +278,8 @@ object AudioPlayer {
                 }
                 currentLine = line
             }
-            val buffer = ByteArray(PCM_SAMPLE_RATE * PCM_BYTES_PER_FRAME / 5)
+            val buffer = ByteArray(PCM_SAMPLE_RATE * PCM_BYTES_PER_FRAME / 20)
+            val outputQueue = MeloXPcmQueueBudget()
             val equalizer = melox.playback.MeloXEqualizerController()
             var started = false
             var endedNaturally = false
@@ -354,6 +355,7 @@ object AudioPlayer {
                     }
                     equalizer.process(buffer, read, volumeLinear)
                     val written = writePcmBlock(line, buffer, read,
+                        queueBudget = outputQueue,
                         isCurrent = { session.get() === request && seekRevision.get() == launchedRevision },
                         isPaused = paused::get, pauseVersion = pauseVersion::get,
                         startIfPlaying = { synchronized(playbackLock) {
