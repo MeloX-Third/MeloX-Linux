@@ -443,7 +443,8 @@ fun SearchScreen(
                     query = picked; searchSuggestions = emptyList()
                     skipSearchDebounce = true; searchTrigger += 1
                 },
-                libraryScope = libraryScope,
+                searchCopy = melox.search.desktopSearchCopy(source.storageValue, source.displayName,
+                    unifiedEnabled && kind == MeloXSearchKind.Songs, libraryScope) { melox.ui.desktop.desktopString(it) },
                 onScope = { libraryScope = it; skipSearchDebounce = true; searchTrigger += 1 },
                 kinds = availableKinds,
                 kind = kind,

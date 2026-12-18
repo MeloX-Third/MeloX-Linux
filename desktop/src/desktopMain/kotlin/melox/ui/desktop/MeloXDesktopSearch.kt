@@ -30,6 +30,8 @@ import melox.music.provider.MeloXLegacyUiBridge
 import melox.network.MeloXSearchKind
 import melox.network.MeloXSearchMediaItem
 import melox.playback.PlaybackCommands
+import melox.search.DesktopSearchCopy
+import androidx.compose.ui.text.style.TextOverflow
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.theme.MeloXDesktopTextFontFamily
@@ -47,7 +49,7 @@ internal fun MeloXDesktopSearchScaffold(
     onSubmit: () -> Unit,
     suggestions: List<String>,
     onSuggestion: (String) -> Unit,
-    libraryScope: Boolean,
+    searchCopy: DesktopSearchCopy,
     onScope: (Boolean) -> Unit,
     kinds: List<MeloXSearchKind>,
     kind: MeloXSearchKind,
@@ -69,9 +71,9 @@ internal fun MeloXDesktopSearchScaffold(
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("desktop-search")) {
             Row(Modifier.fillMaxWidth().testTag("desktop-search-toolbar").padding(horizontal = 34.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                DesktopSearchField(query, onQuery, onSubmit, suggestions, onSuggestion)
+                DesktopSearchField(query, onQuery, onSubmit, suggestions, onSuggestion, desktopString(searchCopy.promptKey))
                 Spacer(Modifier.weight(1f))
-                DesktopSearchScope(libraryScope, onScope)
+                DesktopSearchScope(searchCopy, onScope)
             }
             HorizontalDivider(thickness = .5.dp)
             if (query.isNotEmpty()) {
@@ -85,13 +87,13 @@ internal fun MeloXDesktopSearchScaffold(
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
                     !searched -> DesktopSearchUnavailable(desktopString("ui.desktop.search.empty.title"),
-                        desktopString("ui.desktop.search.empty.message"))
+                        desktopString(searchCopy.idleKey))
                     kind == MeloXSearchKind.Songs && (songs.isNotEmpty() || providerSongs.isNotEmpty()) -> {
                         if (songs.isNotEmpty()) DesktopSearchSongs(songs, onPlaySong, onSongMenu)
                         else DesktopSearchProviderSongs(providerSongs, onPlayProvider)
                     }
                     songs.isEmpty() && providerSongs.isEmpty() && media.isEmpty() -> DesktopSearchUnavailable(
-                        desktopString("ui.desktop.search.empty.title"), desktopString("ui.desktop.search.empty.message"))
+                        desktopString("ui.desktop.search.no_match.title"), desktopString(searchCopy.emptyKey))
                     else -> DesktopSearchMediaGrid(media, kind, onOpenMedia)
                 }
             }
@@ -101,7 +103,7 @@ internal fun MeloXDesktopSearchScaffold(
 
 @Composable
 private fun DesktopSearchField(value: String, onChange: (String) -> Unit, onSubmit: () -> Unit,
-    suggestions: List<String>, onSuggestion: (String) -> Unit) {
+    suggestions: List<String>, onSuggestion: (String) -> Unit, placeholder: String) {
     var focused by remember { mutableStateOf(false) }
     var suggestionsDismissed by remember(value) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -115,7 +117,7 @@ private fun DesktopSearchField(value: String, onChange: (String) -> Unit, onSubm
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                 textStyle = LocalTextStyle.current,
-                decorationBox = { inner -> Box { if (value.isEmpty()) Text(desktopString("ui.search.prompt"),
+                decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, Modifier.testTag("desktop-search-placeholder"),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f), fontSize = 13.sp); inner() } })
         }
         if (focused && !suggestionsDismissed && suggestions.isNotEmpty()) {
@@ -142,15 +144,17 @@ private fun DesktopSearchField(value: String, onChange: (String) -> Unit, onSubm
 }
 
 @Composable
-private fun DesktopSearchScope(library: Boolean, onScope: (Boolean) -> Unit) {
+private fun DesktopSearchScope(copy: DesktopSearchCopy, onScope: (Boolean) -> Unit) {
     Row(Modifier.width(236.dp).height(26.dp).clip(RoundedCornerShape(6.dp))
         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .07f)).padding(2.dp)) {
-        listOf(false to "ui.common.netease_cloud_music", true to "ui.navigation.library").forEach { (value, key) ->
+        val catalog = false to copy.catalogLabel
+        val scopes = if (copy.libraryAvailable) listOf(catalog, true to desktopString("ui.navigation.library")) else listOf(catalog)
+        scopes.forEach { (value, label) ->
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
-                .background(if (value == library) MaterialTheme.colorScheme.surface else Color.Transparent)
-                .clickable { onScope(value) }.testTag("desktop-search-scope:${if (value) "library" else "catalog"}"),
-                contentAlignment = Alignment.Center) {
-                Text(desktopString(key), fontSize = 12.sp, maxLines = 1)
+                .background(if (value == copy.librarySelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                .clickable { onScope(value) }.testTag("desktop-search-scope:${if (value) "library" else "catalog"}")
+                .padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -225,7 +229,7 @@ private fun DesktopSearchUnavailable(title: String, message: String, onRetry: ((
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
         MeloXSymbolIcon(MeloXSymbol.Search, size = 42, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .38f))
         Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(message, Modifier.testTag("desktop-search-state-message"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (onRetry != null) DesktopDialogButton("ui.common.retry", onClick = onRetry)
     }
 }
