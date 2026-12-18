@@ -21,6 +21,7 @@ internal fun AdvancedLyricsSettings() {
     val r = MeloXSettingsRuntime
     Column(Modifier.testTag("advanced-lyrics-settings")) {
         LyricsGroup(topSpacing = false) {
+            SharedLyricReadSetting()
             Box(Modifier.testTag("lyrics_style")) {
                 MeloXSettingsDropdown(pinnedString("settings_lyrics_style"), r.lyricsStyle,
                     listOf(MeloXLyricsStyle.AppleMusic to "Apple Music", MeloXLyricsStyle.Eva to pinnedString("settings_lyrics_style_eva"),

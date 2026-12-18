@@ -43,8 +43,9 @@ private data class AlternativeLyricsState(val lines: List<LyricLine>, val index:
 @Composable
 private fun rememberAlternativeLyrics(track: MusicTrack, active: Boolean, authoredOnly: Boolean = false): AlternativeLyricsState {
     val loaded = LocalMeloXPlayerLyrics.current ?: rememberMeloXPlayerLyrics(track)
-    val document = remember(loaded.document, authoredOnly, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
-        loaded.document?.let { if (!authoredOnly && MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
+    val displayDocument = LocalSharedLyricDocument.current ?: loaded.document
+    val document = remember(displayDocument, authoredOnly, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
+        displayDocument?.let { if (!authoredOnly && MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
     }
     val position by AudioPlayer.positionMs.collectAsState()
     val playback by AudioPlayer.state.collectAsState()
@@ -76,10 +77,11 @@ internal fun MeloXAlternativeLyricsPanel(track: MusicTrack, modifier: Modifier =
     val style = MeloXSettingsRuntime.lyricsStyle
     val state = rememberAlternativeLyrics(track, active, authoredOnly = style == MeloXLyricsStyle.TextPV)
     val loaded = LocalMeloXPlayerLyrics.current
+    val displayDocument = LocalSharedLyricDocument.current ?: loaded?.document
     val tagged = modifier.testTag("player-lyrics").semantics {
         stateDescription = style.name
         this[MeloXLyricWordLinesKey] = state.lines.count { it.syllables.isNotEmpty() }
-        this[MeloXLyricDocumentKey] = loaded?.document?.let { "${it.source}:${it.quality};lines=${it.lines.size};pseudoTimingAllowed=${it.pseudoTimingAllowed}" } ?: "loading"
+        this[MeloXLyricDocumentKey] = displayDocument?.let { "${it.source}:${it.quality};lines=${it.lines.size};pseudoTimingAllowed=${it.pseudoTimingAllowed}" } ?: "loading"
     }
     if (style == MeloXLyricsStyle.Eva) {
         Box(tagged.fillMaxSize().clickable(onClick = onInteraction), Alignment.Center) {

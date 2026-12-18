@@ -1,0 +1,152 @@
+package melox.lyrics
+
+import java.io.IOException
+import java.util.LinkedHashMap
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONObject
+import kotlin.coroutines.resume
+
+/** Deliberately contains no file URI, provider ID, account ID, cookies, or install identifier. */
+data class SharedSongQuery(val title: String, val artist: String, val durationMs: Long) {
+    fun valid() = title.isNotBlank() && title.length <= 512 && artist.isNotBlank() && artist.length <= 512 &&
+        durationMs in 1L..86_400_000L
+}
+
+sealed class SharedReadResult {
+    data class Hit(val document: LyricsDocument, val cached: Boolean = false) : SharedReadResult()
+    data object Miss : SharedReadResult()
+    data object Unavailable : SharedReadResult()
+}
+
+/** Anonymous read-only lane with a small process-local successful-result cache.
+ * Calls are owned by the visible player, not by queue prefetch. No writes or redirects. */
+class DesktopSharedLyrics internal constructor(
+    private val endpoint: HttpUrl,
+    private val client: OkHttpClient,
+    private val now: () -> Long = System::nanoTime,
+) {
+    private data class Cached(val value: LyricsDocument, val at: Long)
+    private val cache = object : LinkedHashMap<SharedSongQuery, Cached>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SharedSongQuery, Cached>?): Boolean = size > 24
+    }
+    private var generation = 0L
+    @Synchronized fun clear() { generation++; cache.clear() }
+    suspend fun lookup(query: SharedSongQuery): SharedReadResult {
+        if (!query.valid()) return SharedReadResult.Miss
+        val epoch = synchronized(this) {
+            cache[query]?.takeIf { (now() - it.at) in 0L..TimeUnit.MINUTES.toNanos(10) }?.let {
+                return SharedReadResult.Hit(it.value, cached = true)
+            }
+            generation
+        }
+        val url = endpoint.newBuilder().addQueryParameter("title", query.title)
+            .addQueryParameter("artist", query.artist).addQueryParameter("duration", query.durationMs.toString()).build()
+        val request = Request.Builder().url(url).get().header("Accept", "application/json").build()
+        val result = try {
+            suspendCancellableCoroutine<SharedReadResult> { cont ->
+                val call = client.newCall(request)
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) { cont.resume(SharedReadResult.Unavailable) }
+                    override fun onResponse(call: Call, response: Response) {
+                        val decoded = try { response.use { r ->
+                            when {
+                                r.code == 404 -> SharedReadResult.Miss
+                                !r.isSuccessful -> SharedReadResult.Unavailable
+                                else -> {
+                                    val source = r.body.source()
+                                    if (r.body.contentLength() > MAX_BYTES || source.request(MAX_BYTES + 1L)) SharedReadResult.Unavailable
+                                    else decode(JSONObject(source.readUtf8()), query.durationMs)?.let { SharedReadResult.Hit(it) } ?: SharedReadResult.Miss
+                                }
+                            }
+                        } } catch (_: Exception) { SharedReadResult.Unavailable }
+                        cont.resume(decoded)
+                    }
+                })
+            }
+        } catch (e: CancellationException) { throw e } catch (_: IOException) { SharedReadResult.Unavailable }
+        return synchronized(this) {
+            if (epoch != generation) return@synchronized SharedReadResult.Unavailable
+            if (result is SharedReadResult.Hit) cache[query] = Cached(result.document, now())
+            result
+        }
+    }
+    companion object {
+        private const val MAX_BYTES = 512L * 1024L
+        val shared by lazy {
+            DesktopSharedLyrics("https://mapi.lladlam.top/v1/lyrics".toHttpUrl(), OkHttpClient.Builder()
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                .callTimeout(2500, TimeUnit.MILLISECONDS).build())
+        }
+
+        internal fun decode(json: JSONObject, durationMs: Long): LyricsDocument? {
+            fun JSONObject.txt(key: String): String? =
+                (opt(key) as? String)?.takeIf { it.isNotBlank() && it.length <= 8192 }
+            val raw = json.optJSONArray("lines") ?: return null
+            if (raw.length() !in 1..3000) return null
+            val limit = durationMs + 1000L
+            val lines = buildList {
+                for (i in 0 until raw.length()) {
+                    val obj = raw.optJSONObject(i) ?: continue
+                    val text = obj.txt("text") ?: continue
+                    val t = obj.optLong("t", -1L).takeIf { it in 0L..limit } ?: continue
+                    val syllables = buildList syllables@ {
+                        val ss = obj.optJSONArray("s") ?: return@syllables
+                        if (ss.length() > 2048) return@syllables
+                        for (j in 0 until ss.length()) {
+                            val word = ss.optJSONObject(j) ?: continue
+                            val x = word.txt("x") ?: continue
+                            val u = word.optLong("t", -1L); val v = word.optLong("e", -1L)
+                            if (u >= 0 && v > u && v <= limit) add(LyricSyllable(x, u, v))
+                        }
+                    }.sortedBy { it.startTimeMs }
+                    add(LyricLine(timeMs = t, durationMs = obj.optLong("d", -1L).takeIf { it in 1L..limit - t },
+                        text = text, translation = obj.txt("tr"), romanization = obj.txt("ro"), syllables = syllables,
+                        timingKind = if (syllables.isEmpty()) LyricTimingKind.LineSynchronized else LyricTimingKind.Precise))
+                }
+            }.sortedBy { it.timeMs }
+            if (lines.isEmpty()) return null
+            val wordTimed = lines.any { it.syllables.isNotEmpty() }
+            val quality = when {
+                !wordTimed -> LyricQuality.LineSynchronized
+                json.optString("quality") == "authored" -> LyricQuality.Authored
+                else -> LyricQuality.WordSynchronized
+            }
+            return LyricsDocument(lines, LyricSource.Shared, quality, pseudoTimingAllowed = false)
+        }
+    }
+}
+
+/** Only genuine improvements over an existing provider document; never replace a manually bound version. */
+fun chooseSharedLyrics(base: LyricsDocument?, candidate: LyricsDocument?, manuallyBound: Boolean): LyricsDocument? {
+    if (manuallyBound || candidate == null || candidate.lines.isEmpty()) return null
+    if (base == null || base.lines.isEmpty()) return candidate
+    if (base.source == LyricSource.AmlL || base.quality == LyricQuality.Authored) return null
+    val ratio = candidate.lines.size.toDouble() / base.lines.size
+    if (ratio !in 0.5..2.0) return null
+    // Do not replace a different recording solely because it has a comparable number of lines.
+    val oldText = base.lines.mapTo(hashSetOf()) { it.text.trim().lowercase() }
+    if (candidate.lines.none { it.text.trim().lowercase() in oldText }) return null
+    fun rank(doc: LyricsDocument) = when {
+        doc.lines.any { it.syllables.isNotEmpty() } -> if (doc.quality == LyricQuality.Authored) 3 else 2
+        doc.lines.all { it.timeMs == 0L } && doc.quality == LyricQuality.Fallback -> 0
+        else -> 1
+    }
+    if (rank(candidate) <= rank(base)) return null
+    // Exact text+time only: no borrowing translations from a different line or recording.
+    val old = base.lines.associateBy { it.timeMs to it.text }
+    return candidate.copy(lines = candidate.lines.map { line ->
+        old[line.timeMs to line.text]?.let { prior ->
+            line.copy(translation = line.translation ?: prior.translation, romanization = line.romanization ?: prior.romanization)
+        } ?: line
+    })
+}

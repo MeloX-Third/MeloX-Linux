@@ -137,12 +137,31 @@ internal fun LyricsPage(
     onInterfaceVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val owner = LocalMeloXPlayerLyrics.current ?: rememberMeloXPlayerLyrics(track)
+    CompositionLocalProvider(LocalMeloXPlayerLyrics provides owner) {
+        VisibleSharedLyrics(track, owner, interactive, modifier) { inner ->
+            LyricsPageContent(track, sourceColor, interactive, interfaceHidden, onInterfaceInteraction, onInterfaceVisibilityChange, inner)
+        }
+    }
+}
+
+@Composable
+private fun LyricsPageContent(
+    track: MusicTrack,
+    sourceColor: Color,
+    interactive: Boolean = true,
+    interfaceHidden: Boolean = false,
+    onInterfaceInteraction: () -> Unit = {},
+    onInterfaceVisibilityChange: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val surface = LocalMeloXLyricSurface.current
     if (MeloXSettingsRuntime.lyricsStyle != melox.settings.MeloXLyricsStyle.AppleMusic) {
         MeloXAlternativeLyricsPanel(track, modifier, onInterfaceInteraction, interactive)
         return
     }
     val state = LocalMeloXPlayerLyrics.current ?: rememberMeloXPlayerLyrics(track)
+    val displayDocument = LocalSharedLyricDocument.current ?: state.document
     val playback by AudioPlayer.state.collectAsState()
     val renderedPosition = remember(track.id) { mutableLongStateOf(AudioPlayer.positionMs.value) }
     var anchorPosition by remember(track.id) { mutableLongStateOf(AudioPlayer.positionMs.value) }
@@ -167,8 +186,8 @@ internal fun LyricsPage(
             renderedPosition.longValue = anchorPosition + (System.nanoTime() - anchorNanos) / 1_000_000L
         }
     }
-    val document = remember(state.document, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
-        state.document?.let { if (MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
+    val document = remember(displayDocument, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
+        displayDocument?.let { if (MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
     }
     val lines = document?.lines.orEmpty()
     val wordByWord = MeloXSettingsRuntime.lyricWordByWordEnabled
@@ -258,9 +277,9 @@ internal fun LyricsPage(
         val cascade = rememberMeloXLyricCascade(document, listState, rowHeights, target, browsing,
             interactive, viewportPx, focusPosition, fontScale)
         when {
-            state.loading && state.document == null -> CircularProgressIndicator(
+            state.loading && displayDocument == null -> CircularProgressIndicator(
                 color = surface.foreground.copy(alpha = .9f), modifier = Modifier.align(Alignment.Center))
-            state.error != null && state.document == null -> Text(state.error.orEmpty(),
+            state.error != null && displayDocument == null -> Text(state.error.orEmpty(),
                 color = surface.foreground.copy(alpha = .52f), fontSize = 15.sp, modifier = Modifier.align(Alignment.Center).padding(24.dp))
             lines.isEmpty() -> Text("暂无歌词", color = surface.foreground.copy(alpha = .42f), fontSize = 18.sp,
                 modifier = Modifier.align(Alignment.Center))
