@@ -10,13 +10,16 @@ private object DesktopStrings {
     private fun load(locale: String) = Properties().apply {
         checkNotNull(DesktopStrings::class.java.classLoader.getResourceAsStream("parity/desktop-reference-$locale.properties"))
             .reader(Charsets.UTF_8).use(::load)
+        DesktopStrings::class.java.classLoader.getResourceAsStream("desktop-overlay/desktop-port-$locale.properties")
+            ?.reader(Charsets.UTF_8)?.use(::load)
     }
 }
 
 internal fun desktopString(key: String): String {
     val locale = Locale.getDefault()
     val simplified = locale.language == "zh" && locale.script != "Hant" && locale.country !in setOf("TW", "HK", "MO")
-    return checkNotNull((if (simplified) DesktopStrings.chinese else DesktopStrings.english).getProperty(key)) { key }
+    return checkNotNull((if (simplified) DesktopStrings.chinese.getProperty(key) else null)
+        ?: DesktopStrings.english.getProperty(key)) { key }
 }
 
 /** Adapt Foundation format specifiers at the call site; exported values stay byte-pure. */
