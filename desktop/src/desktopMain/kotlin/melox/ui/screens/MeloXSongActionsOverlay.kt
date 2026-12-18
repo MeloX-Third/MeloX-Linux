@@ -47,7 +47,6 @@ import melox.model.SearchSong
 import melox.music.model.*
 import melox.music.provider.*
 import melox.network.*
-import melox.playback.MeloXSleepTimer
 import melox.playback.PlaybackCommands
 import melox.ui.foundation.*
 import melox.ui.navigation.MeloXBackHandler
@@ -132,7 +131,6 @@ private fun SongActionsContent(
     var wiki by remember { mutableStateOf<List<MeloXWikiSection>>(emptyList()) }
     var invitation by remember { mutableStateOf("") }
     val together by melox.playback.MeloXListenTogetherCoordinator.state.collectAsState()
-    val sleepEnd by MeloXSleepTimer.endEpochMs.collectAsState()
     val sheetFocus = remember { FocusRequester() }
     LaunchedEffect(page) { sheetFocus.requestFocus() }
 
@@ -279,7 +277,7 @@ private fun SongActionsContent(
                         }
                         CompositionLocalProvider(LocalSongActionGrouped provides true) {
                         MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                            SongActionRow("定时关闭", MeloXSymbol.Moon) { page = SongActionPage.Sleep }
+                            SongActionRow(melox.ui.desktop.desktopString("ui.sleep.title"), MeloXSymbol.Moon) { page = SongActionPage.Sleep }
                             SongActionRow("下一首播放", MeloXSymbol.NextTrack, separator = true) { PlaybackCommands.playNext(song); onDismiss() }
                             SongActionRow("添加到播放队列", MeloXSymbol.Badge, separator = true) { PlaybackCommands.addToQueue(song); onDismiss() }
                             val downloaded = downloads.downloads.any { it.song.id == neteaseId }
@@ -337,11 +335,10 @@ private fun SongActionsContent(
                         }
                     }
                     SongActionPage.Sleep -> {
-                        listOf(15, 30, 45, 60).forEach { minutes ->
-                            SongActionRow("$minutes 分钟后", MeloXSymbol.Clock) { MeloXSleepTimer.set(minutes); onDismiss() }
+                        melox.ui.desktop.MeloXSleepTimerRows(onDismiss) { label, _, action ->
+                            SongActionRow(label, MeloXSymbol.Clock, onClick = action)
                         }
-                        if (sleepEnd > 0L) SongActionRow("取消定时", MeloXSymbol.XMark) { MeloXSleepTimer.cancel(); onDismiss() }
-                        SongActionRow("返回", MeloXSymbol.ChevronLeft, onClick = ::back)
+                        SongActionRow(melox.ui.desktop.desktopString("ui.sleep.back"), MeloXSymbol.ChevronLeft, onClick = ::back)
                     }
                     SongActionPage.AddToPlaylist -> {
                         if (busy) SongActionLoading("正在读取歌单")

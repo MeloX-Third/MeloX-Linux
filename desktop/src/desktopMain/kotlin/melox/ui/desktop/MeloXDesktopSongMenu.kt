@@ -89,6 +89,7 @@ internal fun MeloXDesktopSongMenu(
     var error by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(true) }
     var addOpen by remember { mutableStateOf(false) }
+    var sleepOpen by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     val menuFocus = remember { FocusRequester() }
@@ -153,8 +154,18 @@ internal fun MeloXDesktopSongMenu(
     ) {
         DesktopMenuSurface(Modifier.width(266.dp).testTag("desktop-song-menu")
             .focusRequester(menuFocus).onPreviewKeyEvent {
-                if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) onDismiss(); true } else false
-            }.focusable()) {
+                if (it.key == Key.Escape) {
+                    if (it.type == KeyEventType.KeyUp) { if (sleepOpen) sleepOpen = false else onDismiss() }
+                    true
+                } else false
+            }.focusable()) content@{
+            if (sleepOpen) {
+                MeloXSleepTimerRows(onDismiss) { label, id, action ->
+                    DesktopSongMenuItem(null, MeloXSymbol.Clock, "sleep-$id", label = label, onClick = action)
+                }
+                DesktopSongMenuItem("ui.sleep.back", MeloXSymbol.ChevronLeft, "sleep-back") { sleepOpen = false }
+                return@content
+            }
             DesktopSongMenuItem("ui.player.play_next", MeloXSymbol.NextTrack, "next", !busy) { PlaybackCommands.playNext(song); onDismiss() }
             DesktopSongMenuItem("ui.player.add_to_queue", MeloXSymbol.Badge, "queue", !busy) { PlaybackCommands.addToQueue(song); onDismiss() }
             Box {
@@ -211,6 +222,9 @@ internal fun MeloXDesktopSongMenu(
                 MeloXDownloadStore.instance().start(song, MusicQualityPreferences.read(), sourcePlaylist); onDismiss()
             }
             DesktopMenuDivider()
+            DesktopSongMenuItem("ui.sleep.title", MeloXSymbol.Moon, "sleep", !busy, submenu = true) {
+                addOpen = false; sleepOpen = true
+            }
             DesktopSongMenuItem("ui.song.view_information", MeloXSymbol.Info, "information") {
                 song.neteaseSongId?.let { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Song(it)) }
                     ?: MeloXSearchLaunchBus.post(song.name, MeloXSearchKind.Songs, track?.id?.source ?: MusicSource.Netease)
