@@ -13,18 +13,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import melox.network.MeloXGitHubRouting
-import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
+import melox.MeloXBuildConfig
+import melox.ui.legal.pinnedString
+import melox.ui.screens.presentation
+import melox.update.DesktopReleaseChecker
+import melox.update.DesktopReleaseRelation
 
 /** DesktopAboutView: original 600x320 horizontal layout, shipped Desktop logo. */
 @Composable
 internal fun MeloXDesktopAbout() {
-    val version = System.getProperty("jpackage.app-version", "1.0.0")
+    val installedRelease = MeloXBuildConfig.DESKTOP_RELEASE_VERSION
+    val platform = MeloXBuildConfig.DESKTOP_PLATFORM
+    val checker = remember { DesktopReleaseChecker() }
     // Release resources carry the CI SHA; a source run keeps the short
     // platform label instead of slicing words out of a sentence.
     val commit = melox.MeloXBuildConfig.BUILD_COMMIT.substringBefore(' ').take(7)
@@ -41,7 +42,8 @@ internal fun MeloXDesktopAbout() {
         Image(painterResource("branding/melox-windows.png"), null, Modifier.size(176.dp).testTag("desktop-about-logo"))
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Text("MeloX", fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
-            Text(desktopFormat("ui.desktop.about.version_build", version, commit), Modifier.padding(top = 10.dp), fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (installedRelease == null) "${pinnedString("desktop_update_unversioned")} ($commit)"
+                else desktopFormat("ui.desktop.about.version_build", installedRelease, commit), Modifier.padding(top = 10.dp), fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(desktopPlatformString("about_developer"), Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
             Text(String.format(desktopPlatformString("about_copyright"), java.time.Year.now().value), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -51,41 +53,28 @@ internal fun MeloXDesktopAbout() {
                     checking = true
                     scope.launch {
                         try {
-                            val release = desktopLatestRelease()
-                            val latest = release.getString("tag_name")
-                            val url = release.getString("html_url")
-                            check(url.startsWith("https://github.com/lladlam/MeloX-Windows/releases/"))
-                            if (latest.removePrefix("v") == version) message = "ui.about.up_to_date.title" to desktopFormat("ui.about.up_to_date.message", version)
-                            else { releaseUrl = url; message = "ui.about.update_available.title" to desktopFormat("ui.desktop.about.update_available.message", version, latest) }
+                            releaseUrl = null
+                            val result = checker.check(platform, installedRelease).presentation()
+                            releaseUrl = result.release?.page
+                            val title = when {
+                                result.failed -> "ui.about.update_check_failed.title"
+                                result.release?.relation == DesktopReleaseRelation.Same -> "ui.about.up_to_date.title"
+                                result.release?.relation == DesktopReleaseRelation.Newer -> "ui.about.update_available.title"
+                                else -> "ui.about.check_updates"
+                            }
+                            message = title to result.text
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (failure: Exception) { message = "ui.about.update_check_failed.title" to (failure.message ?: desktopString("ui.error.unknown")) }
                         finally { checking = false }
                     }
                 }
-                DesktopSettingsButton(desktopString("ui.about.github"), Modifier.weight(1.02f).testTag("desktop-about-github")) { browse("https://github.com/lladlam/MeloX-Windows") }
+                DesktopSettingsButton(desktopString("ui.about.github"), Modifier.weight(1.02f).testTag("desktop-about-github")) { browse(platform.repositoryUrl) }
                 DesktopSettingsButton(desktopString("ui.legal.projects_licenses.title"), Modifier.weight(1.12f).testTag("desktop-about-licenses")) { MeloXDesktopToolWindows.show(DesktopTool.Licenses) }
             }
         }
     }
     message?.let { (title, text) -> DesktopMessageDialog(title, text, { message = null; releaseUrl = null },
         confirmKey = if (releaseUrl == null) "ui.common.ok" else "ui.about.open_release_page",
-        onConfirm = releaseUrl?.let { url -> { browse(url); message = null; releaseUrl = null } }) }
-}
-
-private suspend fun desktopLatestRelease(): JSONObject = withContext(Dispatchers.IO) {
-    val routing = MeloXGitHubRouting()
-    var failure: Exception? = null
-    for (route in routing.candidates()) try {
-        val request = Request.Builder().url(routing.routedUrl(route, "https://api.github.com/repos/lladlam/MeloX-Windows/releases?per_page=20"))
-            .header("Accept", "application/vnd.github+json").header("User-Agent", "MeloX-Windows").build()
-        val releases = routing.client(route).newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "GitHub HTTP ${response.code}" }; JSONArray(requireNotNull(response.body).string())
-        }
-        return@withContext (0 until releases.length()).map { releases.getJSONObject(it) }.firstOrNull { !it.optBoolean("draft") && !it.optBoolean("prerelease") }
-            ?: error(desktopString("ui.about.update_check_failed.title"))
-    } catch (cancelled: CancellationException) { throw cancelled }
-    catch (error: Exception) { failure = error }
-    throw failure ?: java.io.IOException("No GitHub route")
+        onConfirm = releaseUrl?.let { url -> { message = null; releaseUrl = null; browse(url) } }) }
 }
 
 /** Project-reference links are real upstream documents, not shortened invented license text. */
