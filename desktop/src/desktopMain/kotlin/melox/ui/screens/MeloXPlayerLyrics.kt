@@ -101,7 +101,8 @@ internal fun rememberMeloXPlayerLyrics(track: MusicTrack): MeloXPlayerLyricsStat
     val preference = melox.lyrics.requestedLyricPreference()
     // A new request owns new display state, including when language changes after 30s.
     // Cancelled loads/upgrades can only hold the retired state, never the new language's state.
-    val state = remember(track, preference, MeloXSettingsRuntime.automaticLyricSelectionEnabled,
+    val lyricCacheRevision by MeloXLyricsLoad.shared.revision.collectAsState()
+    val state = remember(track, preference, lyricCacheRevision, MeloXSettingsRuntime.automaticLyricSelectionEnabled,
         MeloXSettingsRuntime.lyricStrongBindingEnabled, MeloXSettingsRuntime.bilibiliLyricAudioAlignmentEnabled) {
         MeloXPlayerLyricsState(track)
     }

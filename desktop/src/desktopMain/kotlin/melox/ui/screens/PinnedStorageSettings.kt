@@ -152,6 +152,7 @@ internal fun PinnedStorageSettings() {
             scope.launch {
                 runCatching { withContext(Dispatchers.IO) {
                     if (action in listOf("all", "network")) {
+                        melox.lyrics.MeloXLyricsLoad.shared.clearMemoryCache()
                         melox.network.MeloXHttpClient.clearCache()
                         melox.ui.artwork.MeloXArtworkMemoryCache.clear()
                         melox.ui.player.ArtworkDynamicPaletteProvider.clearMemoryCache()
