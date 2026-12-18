@@ -141,7 +141,7 @@ private fun DesktopConversationRow(contact: MeloXMessageContact, active: Boolean
         .background(if (active) Color(0xFF0A84FF).copy(alpha = .14f) else Color.Transparent)
         .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp).testTag("desktop-message-contact:${contact.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        melox.ui.screens.MeloXArtworkImage(contact.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(44.dp).clip(CircleShape))
+        melox.ui.screens.MeloXBrowseArtworkImage(contact.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(44.dp).clip(CircleShape))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(contact.name, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -191,7 +191,7 @@ private fun DesktopConversationPane(contact: MeloXMessageContact, userId: Long, 
     Column(Modifier.fillMaxSize().testTag("desktop-message-thread")) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            melox.ui.screens.MeloXArtworkImage(contact.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(38.dp).clip(CircleShape))
+            melox.ui.screens.MeloXBrowseArtworkImage(contact.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(38.dp).clip(CircleShape))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(contact.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (contact.signature.isNotBlank()) Text(contact.signature, fontSize = 11.sp, maxLines = 1,
@@ -268,7 +268,7 @@ private fun DesktopMessageResource(resource: MeloXPrivateMessageResource) {
                 MeloXPrivateMessageResourceKind.Playlist -> MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Playlist(resource.id, resource.title))
             }
         }.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        melox.ui.screens.MeloXArtworkImage(resource.artworkUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)))
+        melox.ui.screens.MeloXBrowseArtworkImage(resource.artworkUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(desktopString("ui.desktop.messages.resource.${resource.kind.name.lowercase()}"), fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

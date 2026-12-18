@@ -40,7 +40,7 @@ import melox.player.AudioPlayer
 import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 import melox.ui.theme.MeloXDesktopDisplayFontFamily
 import melox.ui.theme.MeloXDesktopTextFontFamily
 
@@ -184,7 +184,7 @@ private fun DesktopQuickActionCard(action: DesktopQuickAction, artwork: String?,
         .shadow(if (hovered) 18.dp else 6.dp, shape, ambientColor = Color.Black.copy(alpha = if (hovered) .22f else .10f))
         .clip(shape).testTag("desktop-home-action:${action.key}").hoverable(interaction)
         .clickable(enabled = activeAction == null, interactionSource = interaction, indication = null, role = Role.Button) { onAction(action.original) }) {
-        if (artwork != null) MeloXArtworkImage(artwork, Color.DarkGray, Modifier.fillMaxSize())
+        if (artwork != null) MeloXBrowseArtworkImage(artwork, Color.DarkGray, Modifier.fillMaxSize())
         else Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors)), contentAlignment = Alignment.Center) {
             MeloXSymbolIcon(action.symbol, Modifier.offset(y = -width * 4f / 3f * .08f),
                 size = (width.value * 4f / 3f * .34f).coerceAtMost(150f).toInt(), color = Color.White.copy(alpha = .22f))
@@ -218,7 +218,7 @@ private fun DesktopHomeHeroPlaylist(playlist: NeteasePlaylistSummary, width: Dp,
     val scale by animateFloatAsState(if (hovered) 1.025f else 1f, tween(if (MeloXSettingsRuntime.reduceMotion) 0 else 280), label = "home-hero-artwork")
     Box(Modifier.size(width).clip(ContinuousRoundedRectangle(10.dp)).testTag("desktop-home-playlist:${playlist.id}")
         .hoverable(interaction).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)) {
-        MeloXArtworkImage(playlist.coverUrl, Color.DarkGray, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
+        MeloXBrowseArtworkImage(playlist.coverUrl, Color.DarkGray, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .08f), Color.Black.copy(alpha = .78f)))))
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(playlist.copywriter ?: desktopString("ui.home.section.tailored"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = .66f))

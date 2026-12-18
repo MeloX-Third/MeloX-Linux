@@ -23,7 +23,7 @@ import melox.playback.PlaybackCommands
 import melox.playback.ProviderPlaybackCommands
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 import melox.ui.theme.MeloXDesktopTextFontFamily
 
 /** Desktop collection header/list for provider albums and artists opened from Search. */
@@ -47,7 +47,7 @@ internal fun MeloXDesktopProviderCollection(title: String, subtitle: String, art
                         Text(desktopString("ui.common.back"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        MeloXArtworkImage(artwork, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(220.dp).clip(RoundedCornerShape(10.dp)))
+                        MeloXBrowseArtworkImage(artwork, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(220.dp).clip(RoundedCornerShape(10.dp)))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(title, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
                             if (subtitle.isNotBlank()) Text(subtitle, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

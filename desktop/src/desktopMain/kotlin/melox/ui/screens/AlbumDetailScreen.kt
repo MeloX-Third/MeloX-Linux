@@ -166,7 +166,7 @@ fun AlbumDetailScreen(
                     modifier = Modifier.fillMaxWidth().height(200.dp).then(if (detail != null) Modifier.testTag("album-loaded") else Modifier),
                     contentAlignment = Alignment.Center
                 ) {
-                    MeloXArtworkImage(
+                    MeloXBrowseArtworkImage(
                         url = album?.artworkUrl,
                         fallbackColor = MeloXColors.Primary,
                         modifier = Modifier.fillMaxSize(),

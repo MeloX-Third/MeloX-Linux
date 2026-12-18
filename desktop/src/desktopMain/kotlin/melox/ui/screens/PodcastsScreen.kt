@@ -147,7 +147,7 @@ private fun PodcastRow(title: String, values: List<MeloXPodcast>, onPodcast: (Me
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(values, key = { it.id }) { podcast ->
                 Column(Modifier.width(148.dp).clickable { onPodcast(podcast) }) {
-                    MeloXArtworkImage(podcast.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(148.dp).clip(RoundedCornerShape(14.dp)))
+                    MeloXBrowseArtworkImage(podcast.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(148.dp).clip(RoundedCornerShape(14.dp)))
                     Text(podcast.name, Modifier.padding(top = 7.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.SemiBold)
                     Text(podcast.host?.nickname.orEmpty(), maxLines = 1, color = MeloXColors.pageOnSurfaceVariant(), fontSize = 12.sp)
                 }
@@ -184,7 +184,7 @@ private fun PodcastDetailContent(client: NeteaseUniversalSearchClient, initial: 
     Column(Modifier.fillMaxSize().testTag("podcast-detail").background(MeloXColors.pageBackground()).padding(top = 18.dp)) {
         MeloXIosTopBar(title = podcast.name, onBack = onBack)
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            MeloXArtworkImage(podcast.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
+            MeloXBrowseArtworkImage(podcast.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
             Column(Modifier.padding(start = 16.dp).weight(1f)) {
                 Text(podcast.name, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 Text(podcast.host?.nickname.orEmpty(), color = MeloXColors.pageOnSurfaceVariant())
@@ -226,7 +226,7 @@ private fun PodcastDetailContent(client: NeteaseUniversalSearchClient, initial: 
                         }.padding(horizontal = 20.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MeloXArtworkImage(program.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
+                        MeloXBrowseArtworkImage(program.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
                         Column(Modifier.padding(start = 12.dp)) {
                             Text(program.name, color = MeloXColors.pageOnSurface(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(program.radioName, color = MeloXColors.pageOnSurfaceVariant(), fontSize = 13.sp)

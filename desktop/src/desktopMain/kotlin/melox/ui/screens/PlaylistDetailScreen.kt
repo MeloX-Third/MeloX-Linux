@@ -224,7 +224,7 @@ fun PlaylistDetailScreen(
                     modifier = Modifier.fillMaxWidth().height(200.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    MeloXArtworkImage(
+                    MeloXBrowseArtworkImage(
                         url = shown.coverUrl,
                         fallbackColor = MeloXColors.Primary,
                         modifier = Modifier.fillMaxSize(),
@@ -414,7 +414,7 @@ private fun SongRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (MeloXSettingsRuntime.playlistShowArtwork) {
-            MeloXArtworkImage(song.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(40.dp).clip(RoundedCornerShape(5.dp)))
+            MeloXBrowseArtworkImage(song.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(40.dp).clip(RoundedCornerShape(5.dp)))
             Spacer(Modifier.width(12.dp))
         } else Text(
             text = index.toString(),

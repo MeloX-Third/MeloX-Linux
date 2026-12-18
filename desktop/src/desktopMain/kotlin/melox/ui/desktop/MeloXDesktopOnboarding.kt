@@ -29,7 +29,7 @@ import melox.settings.MeloXSettingsRuntime
 import melox.settings.MeloXThemeMode
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 import melox.ui.theme.MeloXDesktopTextFontFamily
 
 /** DesktopOnboardingDialog's three pages; phone onboarding retains its own state/UI. */
@@ -86,7 +86,7 @@ internal fun MeloXDesktopOnboarding(onFinish: (login: Boolean) -> Unit) {
                                 Spacer(Modifier.weight(1f))
                                 val profile = session.profile
                                 if (profile != null) {
-                                    MeloXArtworkImage(profile.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(112.dp).clip(CircleShape))
+                                    MeloXBrowseArtworkImage(profile.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(112.dp).clip(CircleShape))
                                     Text(profile.nickname, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                                     Text(desktopString("ui.account.logged_in"), color = Color(0xFF228833))
                                 } else {

@@ -29,7 +29,7 @@ import melox.lyrics.LyricLine
 import melox.model.SearchSong
 import melox.network.*
 import melox.playback.PlaybackCommands
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 
 /** DesktopSongDetailView: collection header, 420pt picker and three desktop content panes. */
 @Composable
@@ -162,7 +162,7 @@ internal fun MeloXDesktopSongDetail(id: Long, onBack: () -> Unit) {
                     item("no-comments") { DesktopSongEmpty("ui.comments.empty") }
                 } else itemsIndexed(comments, key = { _, value -> value.id }) { _, comment ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 13.dp).testTag("desktop-song-comment:${comment.id}"), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MeloXArtworkImage(comment.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(36.dp).clip(CircleShape))
+                        MeloXBrowseArtworkImage(comment.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(36.dp).clip(CircleShape))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row { Text(comment.user, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Text(comment.timeText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
                             SelectionContainer { Text(comment.content) }

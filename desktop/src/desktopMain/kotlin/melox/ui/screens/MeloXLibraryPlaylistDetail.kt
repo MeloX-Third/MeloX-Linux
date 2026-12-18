@@ -695,7 +695,7 @@ private fun MeloXStandardPlaylistHero(
                 )
             }
 
-            MeloXArtworkImage(
+            MeloXBrowseArtworkImage(
                 url = playlist.coverUrl,
                 fallbackColor = MeloXColors.Surface,
                 modifier = sharedArtworkModifier

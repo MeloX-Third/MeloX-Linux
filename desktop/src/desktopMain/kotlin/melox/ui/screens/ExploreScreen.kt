@@ -346,7 +346,7 @@ private fun HeroCollectionCard(value: ExploreCollection, onClick: () -> Unit) {
             .clip(RoundedCornerShape(if (desktop) 16.dp else 28.dp))
             .clickable(onClick = onClick),
     ) {
-        MeloXArtworkImage(
+        MeloXBrowseArtworkImage(
             url = value.artworkUrl,
             fallbackColor = value.fallbackColor,
             modifier = Modifier.fillMaxSize(),
@@ -394,7 +394,7 @@ private fun CollectionCard(
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(if (desktop) 9.dp else 14.dp)),
         ) {
-            MeloXArtworkImage(
+            MeloXBrowseArtworkImage(
                 url = value.artworkUrl,
                 fallbackColor = value.fallbackColor,
                 modifier = Modifier.fillMaxSize(),

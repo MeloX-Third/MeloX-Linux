@@ -307,7 +307,7 @@ internal fun MeloXLibraryDownloadsPage() {
                         },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MeloXArtworkImage(
+                        MeloXBrowseArtworkImage(
                             url = item.track.artworkUrl,
                             fallbackColor = MeloXColors.Surface,
                             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -364,7 +364,7 @@ internal fun MeloXLibraryDownloadsPage() {
             }
             items(active) { item ->
                 Row(Modifier.fillMaxWidth().height(66.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MeloXArtworkImage(
+                    MeloXBrowseArtworkImage(
                         url = item.song.artworkUrl,
                         fallbackColor = MeloXColors.Surface,
                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -521,7 +521,7 @@ private fun MeloXLocalArtwork(path: String?, modifier: Modifier = Modifier) {
             return
         }
     }
-    MeloXArtworkImage(
+    MeloXBrowseArtworkImage(
         url = path,
         fallbackColor = MeloXColors.Surface,
         modifier = modifier,

@@ -855,7 +855,7 @@ internal fun MeloXLibraryTrackRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        MeloXArtworkImage(
+        MeloXBrowseArtworkImage(
             url = song.artworkUrl,
             fallbackColor = MeloXColors.Surface,
             modifier = Modifier
@@ -957,7 +957,7 @@ private fun MeloXLibraryPlaylistsPage(
                     )
                 }
 
-                MeloXArtworkImage(
+                MeloXBrowseArtworkImage(
                     url = playlist.coverUrl,
                     fallbackColor = MeloXColors.Surface,
                     modifier = sharedArtworkModifier

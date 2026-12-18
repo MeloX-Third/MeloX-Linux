@@ -439,7 +439,7 @@ private fun SettingsAccountCard(session: NeteaseSessionStore, onOpenLogin: () ->
         detail = if (session.isLoggedIn && session.profile != null) pinnedString("provider_logged_in") else null,
         leading = {
             when {
-                session.profile != null -> MeloXArtworkImage(session.profile?.avatarUrl, accent, Modifier.size(30.dp).clip(CircleShape))
+                session.profile != null -> MeloXBrowseArtworkImage(session.profile?.avatarUrl, accent, Modifier.size(30.dp).clip(CircleShape))
                 session.isLoggedIn && session.isRefreshing -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = accent)
                 else -> MeloXSymbolIcon(MeloXSymbol.PersonFill, size = 30, iconSize = 24, weight = FontWeight.Medium, color = accent)
             }

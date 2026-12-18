@@ -388,7 +388,7 @@ private fun NeteaseCollectionRow(values: List<melox.library.NeteasePlaylistSumma
         itemsIndexed(values, key = { _, v -> v.id }) { index, playlist ->
             Column(Modifier.width(if (index == 0) 246.dp else 174.dp).clickable { onSelect(playlist) }.padding(8.dp)) {
                 Box(Modifier.fillMaxWidth().height(174.dp).clip(RoundedCornerShape(14.dp))) {
-                    MeloXArtworkImage(playlist.coverUrl, HomeAccent, Modifier.fillMaxSize())
+                    MeloXBrowseArtworkImage(playlist.coverUrl, HomeAccent, Modifier.fillMaxSize())
                 }
                 Text(playlist.name, Modifier.padding(top = 7.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
                 if (melox.settings.MeloXSettingsRuntime.showPlaylistPlayCount && playlist.playCount > 0L) {
@@ -419,7 +419,7 @@ private fun NeteaseSongCarousel(values: List<melox.model.SearchSong>, onSelect: 
 @Composable
 private fun NeteaseSongRow(song: melox.model.SearchSong, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(66.dp).clickable(onClick = onClick).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(9.dp))) { MeloXArtworkImage(song.artworkUrl, HomeAccent, Modifier.fillMaxSize()) }
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(9.dp))) { MeloXBrowseArtworkImage(song.artworkUrl, HomeAccent, Modifier.fillMaxSize()) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
@@ -678,7 +678,7 @@ private fun CollectionCard(
                 .height(174.dp)
                 .clip(artworkShape),
         ) {
-            MeloXArtworkImage(
+            MeloXBrowseArtworkImage(
                 url = value.artworkUrl,
                 fallbackColor = MeloXColors.sourceColors[value.id.source.storageValue] ?: HomeAccent,
                 modifier = Modifier.fillMaxSize(),
@@ -726,7 +726,7 @@ private fun HomeAccountButton(avatarUrl: String?, onClick: () -> Unit) {
                 size = 25,
             )
         } else {
-            MeloXArtworkImage(
+            MeloXBrowseArtworkImage(
                 url = avatarUrl,
                 fallbackColor = MeloXSystemColors.Red,
                 modifier = Modifier.fillMaxSize().clip(CircleShape),
@@ -774,7 +774,7 @@ private fun SongRow(song: MusicTrack, onClick: () -> Unit) {
                 .size(48.dp)
                 .clip(artworkShape),
         ) {
-            MeloXArtworkImage(
+            MeloXBrowseArtworkImage(
                 url = song.artworkUrl,
                 fallbackColor = MeloXColors.sourceColors[song.id.source.storageValue] ?: HomeAccent,
                 modifier = Modifier.fillMaxSize(),

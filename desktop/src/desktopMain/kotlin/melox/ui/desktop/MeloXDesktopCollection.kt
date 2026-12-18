@@ -47,7 +47,7 @@ import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.glass.MeloXGlassTextField
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 import melox.ui.theme.MeloXDesktopDisplayFontFamily
 import melox.ui.theme.MeloXDesktopSubtitleFontFamily
 import melox.ui.theme.MeloXDesktopTextFontFamily
@@ -193,7 +193,7 @@ private fun DesktopCollectionArtwork(url: String?, title: String) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val scale by animateFloatAsState(if (hovered) 1.012f else 1f, tween(if (MeloXSettingsRuntime.reduceMotion) 0 else 250), label = "collection-artwork-hover")
-    MeloXArtworkImage(url, MaterialTheme.colorScheme.surfaceVariant,
+    MeloXBrowseArtworkImage(url, MaterialTheme.colorScheme.surfaceVariant,
         Modifier.size(278.dp).testTag("desktop-collection-artwork").hoverable(interaction).graphicsLayer {
             scaleX = scale; scaleY = scale
             shadowElevation = (if (hovered) 22.dp else 18.dp).toPx()
@@ -292,7 +292,7 @@ internal fun DesktopCollectionTrackRow(index: Int, song: SearchSong, current: Bo
                 size = 12, weight = FontWeight.SemiBold, color = if (current) Color.Red else colors.onSurface)
             else Text(index.toString(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface.copy(alpha = .5f))
         }
-        if (showsArtwork) MeloXArtworkImage(song.artworkUrl, colors.surfaceVariant, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)))
+        if (showsArtwork) MeloXBrowseArtworkImage(song.artworkUrl, colors.surfaceVariant, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(song.name, fontSize = 13.5.sp, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (current) Color.Red else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -721,7 +721,7 @@ private fun SearchDiscovery(
                 LazyRow(contentPadding = PaddingValues(horizontal = horizontal), horizontalArrangement = Arrangement.spacedBy(if (desktop) 20.dp else 14.dp)) {
                     items(recommendations, key = { it.id }) { playlist ->
                         Column(Modifier.width(if (desktop) 172.dp else 160.dp).clickable { onPlaylist(playlist) }) {
-                            MeloXArtworkImage(playlist.coverUrl, MeloXColors.SurfaceVariant, Modifier.size(if (desktop) 172.dp else 160.dp).clip(RoundedCornerShape(if (desktop) 9.dp else 14.dp)))
+                            MeloXBrowseArtworkImage(playlist.coverUrl, MeloXColors.SurfaceVariant, Modifier.size(if (desktop) 172.dp else 160.dp).clip(RoundedCornerShape(if (desktop) 9.dp else 14.dp)))
                             Text(playlist.name, modifier = Modifier.padding(top = 7.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = if (desktop) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, color = MeloXColors.pageOnSurface())
                         }
                     }
@@ -830,7 +830,7 @@ private fun SearchSwipeSongRow(song: SearchSong, onPlay: () -> Unit, onMore: (()
         onClick = onPlay, onLongClick = onMore, modifier = modifier) {
         val desktop = MeloXSettingsRuntime.desktopLayoutEnabled
         Row(Modifier.fillMaxWidth().height(if (desktop) 54.dp else 70.dp).padding(horizontal = if (desktop) 8.dp else 12.dp, vertical = if (desktop) 5.dp else 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            MeloXArtworkImage(song.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(if (desktop) 40.dp else 52.dp).clip(RoundedCornerShape(if (desktop) 6.dp else 8.dp)))
+            MeloXBrowseArtworkImage(song.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(if (desktop) 40.dp else 52.dp).clip(RoundedCornerShape(if (desktop) 6.dp else 8.dp)))
             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                 Text(song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MeloXColors.pageOnSurface(), fontSize = if (desktop) 14.sp else 17.sp, fontWeight = FontWeight.Medium)
                 Text(listOfNotNull(song.artists, song.album.takeIf(String::isNotBlank), sourceLabel).joinToString(" · "),
@@ -876,7 +876,7 @@ private fun SearchMediaResults(values: List<MeloXSearchMediaItem>, onOpen: (Melo
                 Modifier.fillMaxWidth().testTag("search-media-${item.kind.name.lowercase()}-${item.id}").clickable { onOpen(item) }.padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MeloXArtworkImage(item.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(54.dp).clip(
+                MeloXBrowseArtworkImage(item.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(54.dp).clip(
                     if (item.kind == MeloXSearchKind.Artists || item.kind == MeloXSearchKind.Users) CircleShape else RoundedCornerShape(8.dp)))
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Medium)
@@ -901,7 +901,7 @@ private fun ProviderMediaResults(
                 Modifier.fillMaxWidth().clickable { onOpen(index) }.padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MeloXArtworkImage(artworks.getOrNull(index), MeloXColors.SurfaceVariant, Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)))
+                MeloXBrowseArtworkImage(artworks.getOrNull(index), MeloXColors.SurfaceVariant, Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)))
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Medium)
                     if (subtitle.isNotBlank()) Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MeloXColors.pageOnSurfaceVariant(), fontSize = 13.sp)
@@ -928,7 +928,7 @@ private fun SearchCategoryPage(
             else -> LazyColumn(contentPadding = PaddingValues(20.dp, bottom = 140.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(playlists, key = { it.id }) { playlist ->
                     Row(Modifier.fillMaxWidth().clickable { onPlaylist(playlist) }, verticalAlignment = Alignment.CenterVertically) {
-                        MeloXArtworkImage(playlist.coverUrl, MeloXColors.SurfaceVariant, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)))
+                        MeloXBrowseArtworkImage(playlist.coverUrl, MeloXColors.SurfaceVariant, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)))
                         Column(Modifier.padding(start = 12.dp)) {
                             Text(playlist.name, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${playlist.trackCount} 首 · ${playlist.creatorName}", color = MeloXColors.pageOnSurfaceVariant(), fontSize = 13.sp)
@@ -968,7 +968,7 @@ internal fun ProviderCollectionDetail(
         MeloXIosTopBar(title = title, onBack = onBack)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            MeloXArtworkImage(artwork, MeloXColors.SurfaceVariant, Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
+            MeloXBrowseArtworkImage(artwork, MeloXColors.SurfaceVariant, Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
             Column(Modifier.padding(start = 16.dp)) {
                 Text(title, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 if (subtitle.isNotBlank()) Text(subtitle, color = MeloXColors.pageOnSurfaceVariant())
@@ -1003,7 +1003,7 @@ private fun SearchCollectionDetail(
         MeloXIosTopBar(title = item.title, onBack = onBack)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            MeloXArtworkImage(item.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
+            MeloXBrowseArtworkImage(item.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
             Column(Modifier.padding(start = 16.dp)) {
                 Text(item.title, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 if (item.subtitle.isNotBlank()) Text(item.subtitle, color = MeloXColors.pageOnSurfaceVariant())
