@@ -874,7 +874,7 @@ private fun ProviderSearchSongResults(
         if (values.isEmpty()) item { Text(pinnedString("search_no_songs"), Modifier.padding(vertical = 20.dp).testTag("search-empty"), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .46f)) }
         items(values, key = { "${it.id.source.storageValue}:${it.id.value}" }) { track ->
             SearchSwipeSongRow(MeloXLegacyUiBridge.track(track), onPlay = { onPlay(track) }, onMore = null,
-                endAction = MeloXSwipeAction(pinnedString("search_download_local"), MeloXSymbol.Download, Color(0xFF0EA5E9)) { downloads.start(track) },
+                endAction = MeloXSwipeAction(pinnedString("search_download_local"), MeloXSymbol.Download, Color(0xFF0EA5E9)) { downloads.startManual(track) },
                 sourceLabel = track.id.source.displayName.takeIf { showSource },
                 modifier = Modifier.testTag("search-track-${track.id.source.storageValue}-${track.id.value}"))
             HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))

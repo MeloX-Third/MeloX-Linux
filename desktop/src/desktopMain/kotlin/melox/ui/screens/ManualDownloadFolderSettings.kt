@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import melox.download.DesktopManualDownloadFolder
+import melox.download.ProviderManualFolderOutcome
+import melox.ui.desktop.desktopFormat
 import melox.ui.desktop.desktopString
 import java.io.File
 
@@ -56,4 +58,15 @@ internal fun ManualDownloadFolderSettings() {
             }
         }
     }
+}
+
+
+@Composable
+internal fun ProviderManualFolderFeedback(outcome:ProviderManualFolderOutcome) {
+    val message=when(outcome.status) {
+        ProviderManualFolderOutcome.Status.Saved -> desktopFormat("ui.storage.manualFolder.saved",outcome.title,outcome.fileName.orEmpty())
+        ProviderManualFolderOutcome.Status.Unavailable -> desktopFormat("ui.storage.manualFolder.fallback",outcome.title)
+        ProviderManualFolderOutcome.Status.PrivateOnly -> desktopFormat("ui.storage.manualFolder.privateOnly",outcome.title)
+    }
+    Text(message,Modifier.testTag("provider-manual-folder-feedback"),style=MaterialTheme.typography.bodySmall)
 }

@@ -78,16 +78,38 @@ internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, load
 }
 
 @Composable
-internal fun MeloXDesktopDownloads() {
+internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore? = null) {
     val store = remember { MeloXDownloadStore.instance() }
-    val providers = remember { MeloXProviderDownloadStore.get() }
+    val providers = providerOverride ?: remember { MeloXProviderDownloadStore.get() }
     val songs = store.downloadedSongs + providers.downloads.map { MeloXLegacyUiBridge.track(it.track) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
-    val exportSongs = melox.ui.screens.rememberDownloadExporter { exportMessage = it }
+    val exportSongs = melox.ui.screens.rememberDownloadExporter(providers) { exportMessage = it }
     var deleting by remember { mutableStateOf<SearchSong?>(null) }
     DesktopLibrarySongs("ui.navigation.downloads", songs, tag = "desktop-downloads", headerActions = {
         DesktopDialogButton("ui.common.play_all", songs.isNotEmpty(), "desktop-downloads-play") { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } }
     }, preamble = {
+        providers.manualFolderOutcome?.let { outcome -> item("provider-manual-folder-feedback") {
+            melox.ui.screens.ProviderManualFolderFeedback(outcome)
+        } }
+
+        providers.activeTracks.forEach { active -> item("provider-download-active:${active.id}") {
+            Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text(active.title,Modifier.weight(1f))
+                DesktopDialogButton("ui.common.cancel",tag="desktop-provider-download-cancel:${active.id}") { providers.remove(active.id) }
+            }
+        } }
+        providers.downloadErrors.values.toList().forEach { failed -> item("provider-download-error:${failed.id}") {
+            Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(failed.title)
+                    Text(desktopString("ui.storage.manualFolder.providerFailed"),fontSize=12.sp,
+                        color=MaterialTheme.colorScheme.error)
+                }
+                DesktopDialogButton("ui.common.retry",tag="desktop-provider-download-retry:${failed.id}") { providers.retry(failed.id) }
+                DesktopDialogButton("ui.downloads.delete",tag="desktop-provider-download-dismiss:${failed.id}") { providers.remove(failed.id) }
+            }
+        } }
+
         if (store.activeDownloads.isNotEmpty()) {
             item("active-title") { Text(desktopString("ui.common.download"), fontSize = 20.sp, fontWeight = FontWeight.Bold) }
             store.activeDownloads.values.toList().forEach { download -> item("active:${download.song.id}") {

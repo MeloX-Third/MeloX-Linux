@@ -17,7 +17,10 @@ import melox.ui.desktop.desktopString
 
 /** Every batch requires an explicit folder choice. The last good folder is a picker hint only. */
 @Composable
-internal fun rememberDownloadExporter(onMessage: (String) -> Unit): (List<SearchSong>) -> Unit {
+internal fun rememberDownloadExporter(
+    providerStore: MeloXProviderDownloadStore = MeloXProviderDownloadStore.get(),
+    onMessage: (String) -> Unit,
+): (List<SearchSong>) -> Unit {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val latestMessage by rememberUpdatedState(onMessage)
@@ -30,7 +33,7 @@ internal fun rememberDownloadExporter(onMessage: (String) -> Unit): (List<Search
                 val previous = MeloXSettingsPreferences.string("desktop_last_export_folder").takeIf(String::isNotBlank)?.let(::File)
                 val folder = chooseExportFolder(previous?.takeIf(File::isDirectory),desktopString("ui.downloads.export.choose")) ?: return@launch
                 val files = selection.map { song ->
-                    val provider = song.providerTrack?.let { MeloXProviderDownloadStore.get().localPlaybackUri(it.id) }
+                    val provider = song.providerTrack?.let { providerStore.localPlaybackUri(it.id) }
                     val file = provider?.let { runCatching { File(URI(it)) }.getOrNull() }
                         ?: song.neteaseSongId?.let { MeloXDownloadStore.instance().localPlaybackString(it) }?.let(::File)
                     DesktopExportItem(song.name, file)

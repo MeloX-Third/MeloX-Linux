@@ -51,11 +51,17 @@ class DesktopManualDownloadFolder(
         return recorded
     }
 
-    /** Only known native audio; never a provider cache, sidecar, log, index or user path. */
-    internal fun publishNative(s: Selection, input: File, title: String, expectedBytes: Long, active: () -> Unit): File {
+    internal fun publishNative(s: Selection, input: File, title: String, expectedBytes: Long, active: () -> Unit): File =
+        publish("melox_downloads",s,input,title,expectedBytes,active)
+
+    internal fun publishProvider(s: Selection, input: File, title: String, expectedBytes: Long, active: () -> Unit): File =
+        publish("melox_provider_downloads",s,input,title,expectedBytes,active)
+
+    /** Only validated audio from an exact application download store. Never any sidecar, index or user path. */
+    private fun publish(store: String, s: Selection, input: File, title: String, expectedBytes: Long, active: () -> Unit): File {
         active()
         val parent=validate(s)
-        val root=appData.toPath().toRealPath().resolve("melox_downloads")
+        val root=appData.toPath().toRealPath().resolve(store)
         val source=input.toPath()
         val canonical=source.toRealPath()
         val ext=input.extension.lowercase(Locale.ROOT)
