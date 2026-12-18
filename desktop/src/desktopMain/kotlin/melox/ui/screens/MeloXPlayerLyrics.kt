@@ -286,12 +286,25 @@ private fun LyricsPageContent(
               LazyColumn(state = listState, modifier = Modifier.fillMaxSize().nestedScroll(userScroll), userScrollEnabled = interactive) {
                 item(key = "lyrics-top-padding") { Spacer(Modifier.height(topPadding)) }
                 itemsIndexed(lines, key = { index, line -> "${track.id}:${line.timeMs}:$index" }) { index, line ->
+                    val (beforeLead, afterLead) = remember(line) {
+                        line.accompaniment.map { LyricVocalCue.build(it, line) }.partition { it.startsBeforeLead }
+                    }
+                    val leadReady by remember(line, timeProvider) {
+                        val onset = line.authoredVocalOnsetMs()
+                        derivedStateOf { line.accompaniment.isEmpty() || timeProvider() >= onset }
+                    }
                     val activeAtOwnTime = index in activeTimedLines
-                    val focused = activeInterlude == null && if (activeTimedLines.isNotEmpty()) activeAtOwnTime else index == colorActive
+                    val exactLeadWindow = remember(line) {
+                        line.accompaniment.isNotEmpty() && line.syllables.any {
+                            it.text.isNotBlank() && it.startTimeMs >= 0L && it.endTimeMs > it.startTimeMs
+                        }
+                    }
+                    val focused = leadReady && activeInterlude == null &&
+                        if (exactLeadWindow || activeTimedLines.isNotEmpty()) activeAtOwnTime else index == colorActive
                     val focus by animateFloatAsState(if (focused) 1f else 0f,
                         tween(if (MeloXSettingsRuntime.lyricReduceMotion) 0 else 120,
                             easing = Easing { MeloXLyricPresentation.smoothStep(it) }), label = "lyric-focus-$index")
-                    val scaleProgress by animateFloatAsState(if (index == target) 1f else 0f,
+                    val scaleProgress by animateFloatAsState(if (index == target && leadReady && (!exactLeadWindow || activeAtOwnTime)) 1f else 0f,
                         tween(if (MeloXSettingsRuntime.lyricReduceMotion) 0 else MeloXSettingsRuntime.lyricScaleBounceDurationMs,
                             easing = Easing { MeloXLyricPresentation.springFraction(it,
                                 if (MeloXSettingsRuntime.lyricScaleBounceEnabled) MeloXSettingsRuntime.lyricScaleBounce else 0f) }),
@@ -347,8 +360,9 @@ private fun LyricsPageContent(
                             onLongClick = if (canShare) ({ onInterfaceInteraction(); state.shareIndex = index }) else null)
                         .padding(horizontal = surface.horizontalInset.dp),
                         horizontalAlignment = if (flipped) Alignment.End else Alignment.Start) {
-                        line.accompaniment.filter { it.timeMs < line.timeMs }.forEach {
-                            MeloXTimedAccompaniment(it, timeProvider, fontScale, MeloXSettingsRuntime.lyricReduceMotion, quality, effectiveBlur)
+                        beforeLead.forEach {
+                            MeloXTimedAccompaniment(it, timeProvider, fontScale, MeloXSettingsRuntime.lyricReduceMotion,
+                                quality, effectiveBlur, isPlaybackLine = index == active)
                         }
                         val timed = line.syllables.isNotEmpty() && wordByWord && (focus > .001f || activeAtOwnTime)
                         if (visibleRoman) {
@@ -360,8 +374,9 @@ private fun LyricsPageContent(
                                 renderingQuality = quality, softBlurDp = effectiveBlur,
                                 modifier = Modifier.fillMaxWidth().then(rowAlpha))
                         }
-                        line.accompaniment.filterNot { it.timeMs < line.timeMs }.forEach {
-                            MeloXTimedAccompaniment(it, timeProvider, fontScale, MeloXSettingsRuntime.lyricReduceMotion, quality, effectiveBlur)
+                        afterLead.forEach {
+                            MeloXTimedAccompaniment(it, timeProvider, fontScale, MeloXSettingsRuntime.lyricReduceMotion,
+                                quality, effectiveBlur, isPlaybackLine = index == active)
                         }
                         if (showRoman && !visibleRoman) {
                             Spacer(Modifier.height(with(density) { (romanSize * 1.2f).sp.toDp() } + 4.dp))
