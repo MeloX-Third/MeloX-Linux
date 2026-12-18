@@ -1,5 +1,7 @@
 package melox.ui.screens
 
+import melox.ui.desktop.DesktopPlaylistLocation
+import melox.music.provider.loadAllPlaylistTracks
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -76,6 +78,7 @@ fun PlaylistDetailScreen(
     val currentSongId by remember { derivedStateOf { PlaybackCommands.currentSongId() } }
     val queue by PlaybackCommands.queue.collectAsState()
     val playingId = queue.songs.getOrNull(queue.index)?.id ?: currentSongId
+    val activeTrack by melox.player.AudioPlayer.currentTrack.collectAsState()
     val playbackState by melox.player.AudioPlayer.state.collectAsState()
     val scope = rememberCoroutineScope()
     var filter by remember(playlist.id) { mutableStateOf("") }
@@ -112,7 +115,7 @@ fun PlaylistDetailScreen(
                 val capability = provider as? PlaylistCapability
                     ?: error("${source.displayName} 当前不提供歌单详情")
                 val providerDetail = withContext(Dispatchers.IO) {
-                    capability.playlistDetail(backing)
+                    capability.loadAllPlaylistTracks(backing)
                 }
                 MeloXLegacyUiBridge.playlistDetail(providerDetail)
             } else {
@@ -178,6 +181,8 @@ fun PlaylistDetailScreen(
             onMenuAnchor = { menuAnchor = it },
             status = operation,
             tag = "desktop-playlist-detail",
+            playlistLocation = DesktopPlaylistLocation(playlist.providerPlaylist?.id?.toString() ?: "netease:${playlist.id}",
+                songs, activeTrack?.id, clearFilter = { filter = "" }),
         )
         actionSong?.let { song ->
             MeloXSongActionsOverlay(song, songs, true, { actionSong = null },

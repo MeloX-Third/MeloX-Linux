@@ -1,5 +1,15 @@
 package melox.ui.desktop
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import melox.library.PlaylistLocation
+import melox.library.findPlaylistLocation
+import melox.library.playlistTrackIdentity
+import melox.library.playlistTrackListIndex
+import melox.music.model.MusicResourceId
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -87,11 +97,58 @@ internal fun MeloXDesktopCollectionDetail(
     status: String? = null,
     extraContent: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     tag: String,
+    playlistLocation: DesktopPlaylistLocation? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var searchOpen by remember(tag) { mutableStateOf(false) }
     var downloadMenu by remember(tag) { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val locator = playlistLocation?.takeIf { !groupsByDisc && extraContent == null }
+    val locationScope = rememberCoroutineScope()
+    var locationRequest by remember(locator?.playlistIdentity) { mutableStateOf<MusicResourceId?>(null) }
+    var locationMessage by remember(locator?.playlistIdentity, locator?.currentTrack) { mutableStateOf<String?>(null) }
+    fun locate() {
+        if (locator == null || loading || error != null) return
+        locationMessage = null
+        when (findPlaylistLocation(locator.currentTrack, locator.allTracks, songs)) {
+            PlaylistLocation.NoTrack -> locationMessage = "ui.desktop.playlist.locate.no_current"
+            PlaylistLocation.OutsideList -> locationMessage = "ui.desktop.playlist.locate.outside"
+            PlaylistLocation.HiddenByFilter -> {
+                locationRequest = locator.currentTrack
+                locator.clearFilter()
+            }
+            is PlaylistLocation.VisibleRow -> locationRequest = locator.currentTrack
+        }
+    }
+    fun scrollTop() {
+        locationRequest = null
+        locationMessage = null
+        if (listState.layoutInfo.totalItemsCount > 0) locationScope.launch { listState.scrollToItem(0) }
+    }
+    LaunchedEffect(locationRequest, locator?.currentTrack, locator?.playlistIdentity, songs, loading, error, status) {
+        val target = locationRequest ?: return@LaunchedEffect
+        if (locator == null || target != locator.currentTrack || error != null) {
+            locationRequest = null
+            return@LaunchedEffect
+        }
+        if (loading) return@LaunchedEffect
+        val found = findPlaylistLocation(target, locator.allTracks, songs)
+        if (found is PlaylistLocation.VisibleRow) {
+            val row = playlistTrackListIndex(found.rowIndex, status != null)
+            // A filter change replaces the dataset. Request the row on the next
+            // measure so LazyColumn's old visible-key anchor cannot undo the jump.
+            withFrameNanos { }
+            listState.requestScrollToItem(row)
+            val measured = withTimeoutOrNull(1_800L) {
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == row } }.first { it }
+            }
+            if (measured == null && listState.layoutInfo.totalItemsCount > row) listState.scrollToItem(row)
+            locationRequest = null
+        } else if (found != PlaylistLocation.HiddenByFilter) {
+            locationMessage = "ui.desktop.playlist.locate.outside"
+            locationRequest = null
+        }
+    }
     // Do not merge Material bodyLarge's 24sp line height into 11–13.5pt SF text.
     CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = MeloXDesktopTextFontFamily, color = colors.onSurface)) {
         Column(Modifier.fillMaxSize().background(colors.background).testTag(tag)) {
@@ -100,8 +157,22 @@ internal fun MeloXDesktopCollectionDetail(
                 Box(Modifier.clip(CircleShape).background(colors.onSurface.copy(alpha = .025f)).border(.75.dp, colors.onSurface.copy(alpha = .12f), CircleShape)) {
                     DesktopCollectionIconButton(MeloXSymbol.ChevronLeft, "desktop-collection-back", desktopString("ui.common.back"), onBack, size = 36)
                 }
-                Text(title, Modifier.weight(1f).padding(start = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val titleArea = Modifier.weight(1f).padding(start = 8.dp)
+                val locateLabel = if (locator != null) desktopString("ui.desktop.playlist.locate") else ""
+                Box(if (locator == null) titleArea else titleArea.fillMaxHeight()
+                    .testTag("desktop-playlist-locate-header").playlistTitleGestures(onLocate = { locate() }, onTop = { scrollTop() })
+                    .semantics {
+                        customActions = listOf(
+                            CustomAccessibilityAction(locateLabel) { locate(); true },
+                            CustomAccessibilityAction(desktopString("ui.desktop.playlist.scroll_top")) { scrollTop(); true },
+                        )
+                    }, contentAlignment = Alignment.CenterStart) {
+                    Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (locator != null) {
+                    DesktopCollectionIconButton(MeloXSymbol.Waveform, "desktop-playlist-locate", locateLabel, { locate() })
+                }
                 if (onFilterChange != null) {
                     if (searchOpen) MeloXGlassTextField(
                         value = filter, onValueChange = onFilterChange,
@@ -114,6 +185,10 @@ internal fun MeloXDesktopCollectionDetail(
                         if (!searchOpen) onFilterChange("")
                     })
                 }
+            }
+            locationMessage?.let { key ->
+                Text(desktopString(key), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("desktop-playlist-locate-message"), color = colors.onSurfaceVariant, fontSize = 12.sp)
             }
             when {
                 loading -> Box(Modifier.fillMaxSize().testTag("desktop-collection-loading"), contentAlignment = Alignment.Center) {
@@ -173,9 +248,11 @@ internal fun MeloXDesktopCollectionDetail(
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface.copy(alpha = .5f))
                         }
                         val offset = indexOffset
-                        itemsIndexed(group, key = { _, song -> song.providerTrack?.id?.toString() ?: song.id.toString() }) { index, song ->
+                        itemsIndexed(group, key = { index, song -> "${song.providerTrack?.id ?: song.id}:${offset + index}" }) { index, song ->
                             DesktopCollectionTrackRow(if (groupsByDisc) song.trackNumber ?: (offset + index + 1) else offset + index + 1,
-                                song, playingId == song.id, isPlaying, showsAlbumColumn, { onSong(song) }, onMore?.let { action -> { anchor -> onMenuAnchor(anchor); action(song) } })
+                                song, if (locator == null) playingId == song.id else
+                                    locator.currentTrack != null && song.playlistTrackIdentity() == locator.currentTrack,
+                                isPlaying, showsAlbumColumn, { onSong(song) }, onMore?.let { action -> { anchor -> onMenuAnchor(anchor); action(song) } })
                             Spacer(Modifier.height(1.dp))
                         }
                         indexOffset += group.size
