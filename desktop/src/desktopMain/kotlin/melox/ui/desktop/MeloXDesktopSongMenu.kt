@@ -193,7 +193,7 @@ internal fun MeloXDesktopSongMenu(
                     liked = desired; onDismiss()
                 }
             }
-            DesktopSongMenuItem("ui.common.download", MeloXSymbol.Download, "download", !busy && id != null) {
+            if(track?.id?.source != MusicSource.Local) DesktopSongMenuItem("ui.common.download", MeloXSymbol.Download, "download", !busy && id != null) {
                 MeloXDownloadStore.instance().start(song, MusicQualityPreferences.read(), sourcePlaylist); onDismiss()
             }
             DesktopMenuDivider()

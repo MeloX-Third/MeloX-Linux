@@ -17,7 +17,18 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
         .mapNotNull(::decodeTrack)
         .filterNot { it.contentUri.isBlank() }
 
-    fun replaceTracks(value: List<LocalTrackRecord>) = transaction {
+    /** Search must distinguish genuine no matches from a corrupt or unreadable index. */
+     @Synchronized
+     internal fun tracksForCatalogSearch(): List<LocalTrackRecord> {
+         val raw=preferences.getString("tracks",null) ?: return emptyList()
+         val values=JSONArray(raw)
+         return List(values.length()) { idx ->
+             checkNotNull(decodeTrack(values.optJSONObject(idx) ?: error("Malformed local catalog row")))
+                 .also {check(it.contentUri.isNotBlank())}
+         }
+     }
+
+     fun replaceTracks(value: List<LocalTrackRecord>) = transaction {
         val oldFavorites = tracks().associate { it.fileKey to it.isFavorite }
         writeTracks(value.map { track -> track.copy(isFavorite = oldFavorites[track.fileKey] ?: track.isFavorite) })
     }

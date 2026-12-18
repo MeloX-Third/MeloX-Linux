@@ -65,6 +65,7 @@ internal fun MeloXDesktopSearchScaffold(
     onOpenMedia: (MeloXSearchMediaItem) -> Unit,
     onSongMenu: (SearchSong, IntOffset?) -> Unit,
     onRetry: () -> Unit,
+    localSearchPager: (@Composable () -> Unit)? = null,
     sourcePicker: (@Composable () -> Unit)? = null,
 ) {
     CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily,
@@ -89,6 +90,7 @@ internal fun MeloXDesktopSearchScaffold(
                 DesktopSearchKindPicker(kinds.filter { it != MeloXSearchKind.Users }, kind, onKind)
                 HorizontalDivider(thickness = .5.dp)
             }
+            localSearchPager?.invoke()
             Box(Modifier.weight(1f)) {
                 when {
                     error != null -> DesktopSearchUnavailable(desktopString("ui.desktop.search.failed"), error, onRetry)

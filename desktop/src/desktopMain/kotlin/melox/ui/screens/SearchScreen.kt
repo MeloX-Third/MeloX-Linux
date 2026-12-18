@@ -120,6 +120,7 @@ fun SearchScreen(
     source: MusicSource = MusicSource.Netease,
     onSearchExit: () -> Unit = {},
     onOpenPodcasts: () -> Unit = {},
+    registryOverride: melox.music.provider.MusicProviderRegistry? = null,
 ) {
     val scope = rememberCoroutineScope()
     val session = melox.account.rememberNeteaseSessionStore()
@@ -130,7 +131,7 @@ fun SearchScreen(
     val songClient = remember(cookie) { melox.network.NeteaseSearchClient(cookieProvider = cookie) }
     val library = remember(cookie) { NeteaseLibraryClient(cookie) }
     val operations = remember(cookie) { NeteaseMusicOperationsClient(cookie) }
-    val providerRegistry = remember { MeloXMusicProviders.create() }
+    val providerRegistry = remember(registryOverride) { registryOverride ?: MeloXMusicProviders.create() }
     val unifiedService = remember(providerRegistry) { melox.music.provider.UnifiedMusicService(providerRegistry) }
     val selectionRevision by melox.music.provider.MusicProviderSelectionStore.revision.collectAsState()
     val unifiedEnabled = remember(selectionRevision) { melox.music.provider.MusicProviderSelectionStore.unifiedEnabled() }
@@ -159,6 +160,15 @@ fun SearchScreen(
     var kind by rememberSaveable(source.name) { mutableStateOf(MeloXSearchKind.Songs) }
     var songs by remember(source) { mutableStateOf<List<SearchSong>>(emptyList()) }
     var providerSongs by remember(source) { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    val localDirect = source == MusicSource.Local
+    var localSnapshot by remember(source,query,searchTrigger,kind) { mutableStateOf<melox.provider.local.LocalCatalogSearchSnapshot?>(null) }
+    var localPages by remember(source,query,searchTrigger,kind) { mutableIntStateOf(1) }
+    var localFailure by remember(source,query,searchTrigger,kind) { mutableStateOf(false) }
+    val visibleProviderSongs = if(localDirect) localSnapshot?.visiblePages(localPages).orEmpty() else providerSongs
+    val localCount = localSnapshot?.count ?: 0
+    val pager: (@Composable () -> Unit)? = if(localDirect && localCount>0) ({
+        melox.ui.desktop.DesktopLocalCatalogPager(visibleProviderSongs.size,localCount) { localPages++ }
+    }) else null
     var providerPlaylists by remember(source) { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
     var providerAlbums by remember(source) { mutableStateOf<List<MusicAlbumSummary>>(emptyList()) }
     var providerArtists by remember(source) { mutableStateOf<List<MusicArtistSummary>>(emptyList()) }
@@ -261,6 +271,17 @@ fun SearchScreen(
         error = null
         if (!skipSearchDebounce) delay(if (MeloXSettingsRuntime.desktopLayoutEnabled) 800 else 1500)
         skipSearchDebounce = false
+        if(localDirect) {
+            loading=true
+            try {
+                val local=currentProvider as? melox.provider.local.LocalProvider ?: error("Local catalog unavailable")
+                localSnapshot=local.openCatalogSearch(keyword)
+                localFailure=false
+            } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+              catch(_:Exception) { localFailure=true }
+            finally { loading=false }
+            return@LaunchedEffect
+        }
         if (libraryScope) {
             songs = emptyList(); providerSongs = emptyList(); media = emptyList(); loading = true
             try {
@@ -438,13 +459,13 @@ fun SearchScreen(
                     rememberSearchQuery(query)
                     history = searchHistory()
                 },
-                suggestions = searchSuggestions,
+                suggestions = if(localDirect) emptyList() else searchSuggestions,
                 onSuggestion = { picked ->
                     query = picked; searchSuggestions = emptyList()
                     skipSearchDebounce = true; searchTrigger += 1
                 },
                 searchCopy = melox.search.desktopSearchCopy(source.storageValue, source.displayName,
-                    unifiedEnabled && kind == MeloXSearchKind.Songs, libraryScope) { melox.ui.desktop.desktopString(it) },
+                    !localDirect && unifiedEnabled && kind == MeloXSearchKind.Songs, !localDirect && libraryScope) { melox.ui.desktop.desktopString(it) },
                 sourcePicker = {
                     val choices = melox.music.provider.MusicProviderSelectionStore.visibleSources().filter { item ->
                         item == MusicSource.Netease || providerRegistry[item] is SearchCapability
@@ -463,22 +484,23 @@ fun SearchScreen(
                 kinds = availableKinds,
                 kind = kind,
                 onKind = { kind = it },
-                loading = loading,
-                error = error,
+                loading = if(localDirect) query.isNotBlank() && localSnapshot==null && !localFailure else loading,
+                error = if(localDirect) { if(localFailure) melox.ui.desktop.desktopString("ui.desktop.search.local.failed") else null } else error,
                 searched = query.isNotBlank(),
                 songs = songs,
-                providerSongs = providerSongs,
+                providerSongs = visibleProviderSongs,
+                localSearchPager = pager,
                 media = media,
                 onPlaySong = { song -> PlaybackCommands.playQueue(songs, song.id) },
                 onPlayProvider = { track -> ProviderPlaybackCommands.playQueue(
-                    tracks = providerSongs, selectedTrackId = track.id,
+                    tracks = visibleProviderSongs, selectedTrackId = track.id,
                     onFailure = { failure -> error = failure.message ?: "播放失败" }) },
                 onOpenMedia = { selectedDetail = it },
                 onSongMenu = { song, anchor -> selectedActionSong = song; actionAnchor = anchor },
                 onRetry = { searchTrigger += 1 },
             )
             else -> Column(Modifier.fillMaxSize().padding(top = 26.dp).testTag("search-state").semantics {
-                stateDescription = if (unifiedEnabled) "Unified>${unifiedSources.sortedBy { it.storageValue }.joinToString(">") { it.storageValue }}" else "Provider>${source.storageValue}"
+                stateDescription = if (!localDirect && unifiedEnabled) "Unified>${unifiedSources.sortedBy { it.storageValue }.joinToString(">") { it.storageValue }}" else "Provider>${source.storageValue}"
             }) {
                 MeloXIosTopBar(title = pinnedString("tab_search"))
                 Spacer(Modifier.height(16.dp))
@@ -496,6 +518,7 @@ fun SearchScreen(
                 if (query.isNotBlank()) {
                     SearchScopes(kind = kind, availableKinds = availableKinds, onKind = { kind = it })
                 }
+                pager?.invoke()
                 Box(Modifier.weight(1f)) {
                     when {
                         query.isBlank() && history.isNotEmpty() -> SearchHistoryList(
@@ -528,16 +551,19 @@ fun SearchScreen(
                         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                              CircularProgressIndicator(color = SearchAccent, modifier = Modifier.testTag("search-loading"))
                         }
-                        error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        localDirect && localFailure -> Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+                            Text(melox.ui.desktop.desktopString("ui.desktop.search.local.failed"),Modifier.testTag("search-error"),color=MaterialTheme.colorScheme.error)
+                        }
+                        !localDirect && error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                              Text(error.orEmpty(), modifier = Modifier.testTag("search-error"), color = MaterialTheme.colorScheme.error)
                         }
                          kind == MeloXSearchKind.Songs && !songLinkResult && (unifiedEnabled || source != MusicSource.Netease) -> ProviderSearchSongResults(
-                             values = providerSongs,
+                             values = visibleProviderSongs,
                              failures = unifiedFailures,
-                             showSource = unifiedEnabled,
+                             showSource = !localDirect && unifiedEnabled,
                             onPlay = { track ->
                                 ProviderPlaybackCommands.playQueue(
-                                    tracks = providerSongs,
+                                    tracks = visibleProviderSongs,
                                     selectedTrackId = track.id,
                                     onFailure = { failure -> error = failure.message ?: "播放失败" },
                                 )
@@ -874,7 +900,7 @@ private fun ProviderSearchSongResults(
         if (values.isEmpty()) item { Text(pinnedString("search_no_songs"), Modifier.padding(vertical = 20.dp).testTag("search-empty"), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .46f)) }
         items(values, key = { "${it.id.source.storageValue}:${it.id.value}" }) { track ->
             SearchSwipeSongRow(MeloXLegacyUiBridge.track(track), onPlay = { onPlay(track) }, onMore = null,
-                endAction = MeloXSwipeAction(pinnedString("search_download_local"), MeloXSymbol.Download, Color(0xFF0EA5E9)) { downloads.startManual(track) },
+                endAction = if(track.id.source!=MusicSource.Local) MeloXSwipeAction(pinnedString("search_download_local"), MeloXSymbol.Download, Color(0xFF0EA5E9)) { downloads.startManual(track) } else null,
                 sourceLabel = track.id.source.displayName.takeIf { showSource },
                 modifier = Modifier.testTag("search-track-${track.id.source.storageValue}-${track.id.value}"))
             HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
