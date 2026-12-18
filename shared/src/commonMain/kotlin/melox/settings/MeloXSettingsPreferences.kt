@@ -190,6 +190,7 @@ object MeloXSettingsPreferences {
     }
 
     fun setString(key: String, value: String) {
+        if (key == "player_custom_background_path") MeloXSettingsRuntime.customBackgroundPath = value
         if (key == "system_font_scope") {
             val scope = MeloXFontPolicy.resolve(value, prefs().getBoolean("system_font", false))
             val systemUi = MeloXFontPolicy.usesSystemUiFont(scope)
@@ -236,7 +237,7 @@ object MeloXSettingsPreferences {
                     MeloXPlayerBackgroundMode.valueOf(value)
                 }.getOrDefault(MeloXPlayerBackgroundMode.FlowingLight)
                 MeloXSettingsRuntime.flowingBackdropEnabled =
-                    MeloXSettingsRuntime.playerBackgroundMode != MeloXPlayerBackgroundMode.BlurredArtwork
+                    MeloXSettingsRuntime.playerBackgroundMode.let { it != MeloXPlayerBackgroundMode.BlurredArtwork && it != MeloXPlayerBackgroundMode.CustomImage }
             }
             "player_shell" -> MeloXSettingsRuntime.playerShell = runCatching {
                 MeloXPlayerShell.valueOf(value)

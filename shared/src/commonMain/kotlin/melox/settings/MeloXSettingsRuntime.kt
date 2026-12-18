@@ -12,7 +12,7 @@ enum class MeloXSwipeFullAction { PlayNext, AddToQueue }
 enum class MeloXLyricAnnotationDisplayMode { FocusedLine, AllLines }
 enum class MeloXLyricsStyle { AppleMusic, Eva, TextPV }
 enum class MeloXLyricsRenderingQuality { Low, Balanced, High }
-enum class MeloXPlayerBackgroundMode { FlowingLight, AppleLyrics, BlurredArtwork, MeiMesh }
+enum class MeloXPlayerBackgroundMode { FlowingLight, AppleLyrics, BlurredArtwork, MeiMesh, CustomImage }
 enum class MeloXPlayerShell { AppleMusic, Classic }
 enum class MeloXTextPVStyle {
     BlueBold, KineticSplit, BluePlane, CyberGrunge, Geometric, RainCity,
@@ -92,6 +92,7 @@ object MeloXSettingsRuntime {
     var flowingLightSaturation by mutableStateOf(1f)
     var flowingLightBrightness by mutableStateOf(1f)
         internal set
+    var customBackgroundPath by mutableStateOf("")
     var playerBackgroundMode by mutableStateOf(MeloXPlayerBackgroundMode.FlowingLight)
         internal set
     var playerShell by mutableStateOf(MeloXPlayerShell.AppleMusic)
@@ -374,6 +375,7 @@ object MeloXSettingsRuntime {
 
     /** Reads only state required to draw the first root frame. The remaining settings load after setContent. */
     fun initializeCritical() {
+        customBackgroundPath = prefs().getString("player_custom_background_path", "").orEmpty()
         desktopLayoutEnabled = prefs().getBoolean("general_desktop_layout", false)
         closeToTrayEnabled = prefs().getBoolean("windows_close_to_tray", true)
         immersiveCaptionEnabled = prefs().getBoolean("windows_immersive_caption", false)
@@ -425,6 +427,7 @@ object MeloXSettingsRuntime {
         flowingLightSpeed = prefs().getFloat("player_flowing_speed", 1f).coerceIn(.25f, 2f)
         flowingLightSaturation = prefs().getFloat("player_flowing_saturation", 1f).coerceIn(0f, 2f)
         flowingLightBrightness = prefs().getFloat("player_flowing_brightness", 1f).coerceIn(.4f, 1.6f)
+        customBackgroundPath = prefs().getString("player_custom_background_path", "").orEmpty()
         playerBackgroundMode = (prefs().getString("player_background_mode", "") ?: "")
             .takeIf { it.isNotBlank() }
             ?.let { value -> runCatching { MeloXPlayerBackgroundMode.valueOf(value) }.getOrNull() }
@@ -433,7 +436,7 @@ object MeloXSettingsRuntime {
             } else {
                 MeloXPlayerBackgroundMode.BlurredArtwork
             }
-        flowingBackdropEnabled = playerBackgroundMode != MeloXPlayerBackgroundMode.BlurredArtwork
+        flowingBackdropEnabled = playerBackgroundMode.let { it != MeloXPlayerBackgroundMode.BlurredArtwork && it != MeloXPlayerBackgroundMode.CustomImage }
         playerShell = runCatching {
             MeloXPlayerShell.valueOf((prefs().getString("player_shell", MeloXPlayerShell.AppleMusic.name) ?: MeloXPlayerShell.AppleMusic.name))
         }.getOrDefault(MeloXPlayerShell.AppleMusic)
