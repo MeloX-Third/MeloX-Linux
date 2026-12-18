@@ -360,6 +360,8 @@ object MeloXSettingsRuntime {
         internal set
     var systemFontEnabled by mutableStateOf(false)
         internal set
+    var systemFontScope by mutableStateOf(MeloXFontPolicy.SCOPE_OFF)
+        internal set
     var smartQueueEnabled by mutableStateOf(false)
         internal set
     var transitionUiEnabled by mutableStateOf(false)
@@ -395,7 +397,8 @@ object MeloXSettingsRuntime {
         playlistSearchBarHidden = prefs().getBoolean("library_playlist_search_hidden", prefs().getBoolean("playlist_search_bar_hidden", false))
         defaultLibraryPage = (prefs().getString("library_default_page", "Songs") ?: "Songs")
         clipboardLinksEnabled = prefs().getBoolean("general_clipboard_links", true)
-        systemFontEnabled = prefs().getBoolean("system_font", false)
+        systemFontScope = MeloXFontPolicy.resolve(prefs().getString("system_font_scope", null), prefs().getBoolean("system_font", false))
+        systemFontEnabled = MeloXFontPolicy.usesSystemUiFont(systemFontScope)
     }
 
     fun initialize(force: Boolean = false) {
@@ -452,7 +455,8 @@ object MeloXSettingsRuntime {
         }.getOrDefault(MeloXScreenAwakeMode.Disabled)
         immersivePlaybackEnabled = prefs().getBoolean("immersive_playback", false)
         showPlayerQualityTip = prefs().getBoolean("player_show_quality_tip", true)
-        systemFontEnabled = prefs().getBoolean("system_font", false)
+        systemFontScope = MeloXFontPolicy.resolve(prefs().getString("system_font_scope", null), prefs().getBoolean("system_font", false))
+        systemFontEnabled = MeloXFontPolicy.usesSystemUiFont(systemFontScope)
         smartQueueEnabled = MeloXPlaybackModePreferences.smartQueue()
         transitionUiEnabled = prefs().getBoolean("transition_ui_enabled", false)
         showLyricTranslation = prefs().getBoolean("lyrics_translation", true)

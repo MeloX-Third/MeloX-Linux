@@ -106,10 +106,9 @@ internal fun rememberMeloXLyricCascade(
         val available = if (target + 1 < lines.size) activation(target + 1) - activation(target) else null
         val baseDuration = if (available == null || available <= 0L) 300 else (available * .30f).coerceIn(50f, 240f).roundToInt()
         val fullDuration = max(baseDuration.toFloat(), MeloXSettingsRuntime.lyricCascadeDurationMs)
-        val remaining = if (target + 1 < lines.size) max((activation(target + 1) - AudioPlayer.positionMs.value -
-            MeloXSettingsRuntime.lyricAdvanceMs).toFloat(), 0f) else null
-        val duration = if (remaining == null) fullDuration else if (remaining < MeloXSettingsRuntime.lyricSnapThresholdMs) 0f
-            else min(fullDuration, remaining)
+        val remaining = if (target + 1 < lines.size) (activation(target + 1) - AudioPlayer.positionMs.value -
+            MeloXSettingsRuntime.lyricAdvanceMs).toFloat() else null
+        val duration = MeloXLyricPresentation.followDurationMs(fullDuration, remaining, MeloXSettingsRuntime.lyricSnapThresholdMs)
         val targetItem = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target + 1 }
         if (duration <= 0f || targetItem == null) {
             state.clear(target)
@@ -147,7 +146,7 @@ internal fun rememberMeloXLyricCascade(
             launch {
                 var previousProgress = 0f
                 list.scroll {
-                    state.scrollProgress.animateTo(1f, tween(duration.roundToInt(), easing = Easing { MeloXLyricPresentation.smoothStep(it) })) {
+                    state.scrollProgress.animateTo(1f, tween(duration.roundToInt(), easing = Easing { MeloXLyricPresentation.scrollEasing(it) })) {
                         scrollBy((value - previousProgress) * distance)
                         previousProgress = value
                     }

@@ -560,7 +560,21 @@ private fun GeneralSettings() {
         }
         SettingsToggleRow("settings_general_clipboard", "general_clipboard_links", true)
         SettingsToggleRow("settings_general_haptics", "general_haptic_feedback", true, enabled = false)
-        SettingsToggleRow("settings_general_system_font", "system_font", false)
+        if (melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled) {
+            melox.ui.desktop.DesktopFontScopeControl(pinnedString("settings_general_system_font"), MeloXSettingsRuntime.systemFontScope,
+                listOf(melox.settings.MeloXFontPolicy.SCOPE_OFF to pinnedString("settings_general_system_font_off"),
+                    melox.settings.MeloXFontPolicy.SCOPE_NON_LYRICS to pinnedString("settings_general_system_font_non_lyrics"),
+                    melox.settings.MeloXFontPolicy.SCOPE_ALL to pinnedString("settings_general_system_font_all")), "setting-system_font") {
+                MeloXSettingsPreferences.setString("system_font_scope", it)
+            }
+        } else {
+            SettingsChoice("settings_general_system_font", "setting-system_font", MeloXSettingsRuntime.systemFontScope,
+                listOf(melox.settings.MeloXFontPolicy.SCOPE_OFF to pinnedString("settings_general_system_font_off"),
+                    melox.settings.MeloXFontPolicy.SCOPE_NON_LYRICS to pinnedString("settings_general_system_font_non_lyrics"),
+                    melox.settings.MeloXFontPolicy.SCOPE_ALL to pinnedString("settings_general_system_font_all"))) {
+                MeloXSettingsPreferences.setString("system_font_scope", it)
+            }
+        }
         SettingsToggleRow("settings_general_tabbar", "general_disable_auto_tabbar_shrink", false)
     }
     SettingsPlatformNote(pinnedString("settings_general_haptics"))

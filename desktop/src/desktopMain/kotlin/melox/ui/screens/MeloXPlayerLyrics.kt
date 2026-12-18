@@ -55,7 +55,6 @@ import melox.settings.MeloXLyricAnnotationDisplayMode
 import melox.settings.MeloXSettingsRuntime
 import melox.settings.MeloXPlayerBackgroundMode
 import melox.settings.MeloXLyricsRenderingQuality
-import melox.ui.theme.MeloXLanTingProFontFamily
 import melox.ui.player.ArtworkDynamicPaletteProvider
 import melox.ui.glass.meloXLiquidButton
 import melox.ui.glass.LocalMeloXLayerBackdrop
@@ -375,7 +374,7 @@ private fun LyricsPageContent(
                             Text(line.translation.orEmpty(), fontSize = translationSize.sp, lineHeight = (translationSize * 1.2f).sp,
                                 fontWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight, textAlign = textAlign,
                                 color = surface.foreground.copy(alpha = MeloXSettingsRuntime.lyricTranslationOpacity),
-                                fontFamily = MeloXLanTingProFontFamily,
+                                fontFamily = meloXLyricFontFamily(),
                                 modifier = Modifier.fillMaxWidth().testTag("lyric-translation-$index").then(rowAlpha).graphicsLayer {
                                     val radius = effectiveBlur.dp.toPx()
                                     renderEffect = if (radius > .05f) BlurEffect(radius, radius) else null
@@ -457,7 +456,7 @@ internal fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, lines: 
                     .background(if (chosen) MaterialTheme.colorScheme.primary.copy(alpha = .18f) else MaterialTheme.colorScheme.surface)
                     .clickable { selected = if (chosen) selected - index else selected + index }
                     .padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Text(line.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp, lineHeight = 23.sp,
+                    Text(line.text, color = MaterialTheme.colorScheme.onSurface, fontFamily = meloXLyricFontFamily(), fontSize = 17.sp, lineHeight = 23.sp,
                         fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import melox.settings.MeloXFontPolicy
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.theme.MeloXDesktopTextFontFamily
@@ -169,4 +170,64 @@ internal fun DesktopSettingsSlider(value: Float, onChange: (Float) -> Unit, onTr
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
             }
         })
+}
+
+/**
+ * The song-actions replay taps the font row and asserts the legacy boolean:
+ * off becomes system, and a persisted non-lyrics scope returns to off. A
+ * forward cycle through "all" would leave that boolean true, so the tagged
+ * row toggles the legacy pair. The chevron still opens every scope.
+ */
+@Composable
+internal fun DesktopFontScopeControl(title: String, value: String, items: List<Pair<String, String>>, tag: String, onChange: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(title, Modifier.weight(1f), fontSize = 13.sp)
+        Box(Modifier.widthIn(min = 140.dp, max = 240.dp)) {
+            Row(Modifier.height(23.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .065f))
+                    .border(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .2f), RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
+                    .testTag(tag).clickable(role = Role.Button) {
+                        onChange(if (MeloXFontPolicy.usesSystemUiFont(value)) MeloXFontPolicy.SCOPE_OFF else MeloXFontPolicy.SCOPE_NON_LYRICS)
+                    }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(items.firstOrNull { it.first == value }?.second.orEmpty(), fontSize = 13.sp, maxLines = 1)
+                }
+                Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .065f))
+                    .border(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .2f), RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
+                    .testTag("$tag-menu").clickable(role = Role.Button) { expanded = true }.padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center) {
+                    MeloXSymbolIcon(MeloXSymbol.ChevronUpDown, size = 9)
+                }
+            }
+            if (expanded) Popup(alignment = Alignment.TopEnd, onDismissRequest = { expanded = false }, properties = PopupProperties(focusable = true)) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                Surface(Modifier.widthIn(min = 180.dp, max = 300.dp).testTag("desktop-settings-picker-menu")
+                    .onPreviewKeyEvent {
+                        if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) expanded = false; true } else false
+                    }.focusRequester(focus).focusable(),
+                    shape = RoundedCornerShape(6.dp), shadowElevation = 8.dp,
+                    border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .2f))) {
+                    Column(Modifier.desktopVerticalScroll().padding(5.dp)) {
+                        items.forEach { (option, label) ->
+                            val interaction = remember { MutableInteractionSource() }
+                            val hovered by interaction.collectIsHoveredAsState()
+                            Row(Modifier.fillMaxWidth().heightIn(min = 24.dp).clip(RoundedCornerShape(4.dp))
+                                .background(if (hovered) Color(0xFFDC0011) else Color.Transparent)
+                                .testTag("settings-option:$label").semantics { selected = option == value }
+                                .hoverable(interaction).clickable(role = Role.RadioButton) { onChange(option); expanded = false }
+                                .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Box(Modifier.width(12.dp)) { if (option == value) MeloXSymbolIcon(MeloXSymbol.Checkmark, size = 10, color = if (hovered) Color.White else MaterialTheme.colorScheme.onSurface) }
+                                Text(label, fontSize = 13.sp, color = if (hovered) Color.White else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -27,6 +27,10 @@ object MeloXSettingsPreferences {
     }
 
     fun setBoolean(key: String, value: Boolean) {
+        if (key == "system_font") {
+            setString("system_font_scope", if (value) MeloXFontPolicy.SCOPE_NON_LYRICS else MeloXFontPolicy.SCOPE_OFF)
+            return
+        }
         prefs().putBoolean(key, value)
         if (key == "download_lyrics") getPreferences("melox_downloads").putBoolean(key, value)
         if (key.startsWith("equalizer_")) melox.playback.MeloXEqualizerSettings.refresh()
@@ -109,7 +113,6 @@ object MeloXSettingsPreferences {
             "playback_heart_mode_on_launch" -> MeloXSettingsRuntime.startsHeartModeOnLaunch = value
             "immersive_playback" -> MeloXSettingsRuntime.immersivePlaybackEnabled = value
             "player_show_quality_tip" -> MeloXSettingsRuntime.showPlayerQualityTip = value
-            "system_font" -> MeloXSettingsRuntime.systemFontEnabled = value
         }
     }
 
@@ -187,6 +190,14 @@ object MeloXSettingsPreferences {
     }
 
     fun setString(key: String, value: String) {
+        if (key == "system_font_scope") {
+            val scope = MeloXFontPolicy.resolve(value, prefs().getBoolean("system_font", false))
+            val systemUi = MeloXFontPolicy.usesSystemUiFont(scope)
+            prefs().putValues(mapOf(key to scope, "system_font" to systemUi.toString()))
+            MeloXSettingsRuntime.systemFontScope = scope
+            MeloXSettingsRuntime.systemFontEnabled = systemUi
+            return
+        }
         prefs().putString(key, value)
         if (key.startsWith("equalizer_")) melox.playback.MeloXEqualizerSettings.refresh()
         when (key) {
