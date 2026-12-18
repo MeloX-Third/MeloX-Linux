@@ -87,4 +87,15 @@ class SharedReadTest {
         assertEquals(LyricQuality.LineSynchronized,DesktopSharedLyrics.decode(JSONObject("""{"quality":"authored","lines":[{"t":1,"text":"no syllables"}]}"""),3000)!!.quality)
         assertNull(DesktopSharedLyrics.decode(JSONObject("""{"lines":[{"t":999999,"text":"out of range"}]}"""),3000))
     }
+    @Test fun preferSharedSwitchIsLocalReversibleAndStillHonorsBindingCompatibility() {
+        val candidate = DesktopSharedLyrics.decode(JSONObject(body),query.durationMs)!!
+        val own = candidate.copy(source = LyricSource.Netease, lines = candidate.lines.map { it.copy(translation = "Synthetic") })
+        assertNull(chooseSharedLyrics(own,candidate,false,false))
+        assertEquals(LyricSource.Shared,chooseSharedLyrics(own,candidate,false,true)?.source)
+        assertEquals("Synthetic",chooseSharedLyrics(own,candidate,false,true)?.lines?.single()?.translation)
+        assertNull(chooseSharedLyrics(own,candidate,true,true))
+        assertNull(chooseSharedLyrics(own,candidate.copy(lines = candidate.lines.map { it.copy(text="Different recording") }),false,true))
+        assertNull(chooseSharedLyrics(own,candidate,false,false))
+    }
+
 }

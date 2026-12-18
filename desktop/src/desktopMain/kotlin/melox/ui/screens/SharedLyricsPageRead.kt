@@ -18,10 +18,17 @@ import melox.ui.glass.MeloXGlassToggle
 import melox.ui.glass.LocalSettingsGroupRowIndex
 
 private const val preferenceKey = "desktop_shared_lyrics_read"
+private const val preferKey = "shared_lyrics_prefer_cloud"
 internal object SharedLyricReadPreference {
     private fun prefs() = getPreferences("melox_app_settings")
     var enabled by mutableStateOf(prefs().getBoolean(preferenceKey, false))
         private set
+    var preferShared by mutableStateOf(prefs().getBoolean(preferKey, false))
+        private set
+    fun setPreference(value: Boolean) {
+        prefs().putBoolean(preferKey, value)
+        preferShared = value
+    }
     fun set(value: Boolean) {
         prefs().putBoolean(preferenceKey, value)
         enabled = value
@@ -39,6 +46,12 @@ internal fun SharedLyricReadSetting() {
         showChevron = false, showTopSeparator = LocalSettingsGroupRowIndex.current.intValue++ > 0,
         trailingContent = { MeloXGlassToggle(SharedLyricReadPreference.enabled, onCheckedChange = SharedLyricReadPreference::set,
             modifier = Modifier.testTag(preferenceKey)) })
+    if (SharedLyricReadPreference.enabled) {
+        MeloXIosListRow(title = desktopString("ui.shared_lyrics.prefer"), subtitle = desktopString("ui.shared_lyrics.prefer_note"),
+            showChevron = false, showTopSeparator = LocalSettingsGroupRowIndex.current.intValue++ > 0,
+            trailingContent = { MeloXGlassToggle(SharedLyricReadPreference.preferShared, onCheckedChange = SharedLyricReadPreference::setPreference,
+                modifier = Modifier.testTag(preferKey)) })
+    }
 }
 
 private val PUBLIC_CATALOGS = setOf("netease", "qq_music", "kugou", "kuwo", "apple_music", "bilibili", "spotify", "youtube_music")
@@ -67,8 +80,9 @@ internal fun VisibleSharedLyrics(
     LaunchedEffect(query, lookup) { result = lookup(query) }
     val preference = requestedLyricPreference()
     val base = state.document
-    val selected = remember(base, result, preference, bound) {
-        chooseSharedLyrics(base, (result as? SharedReadResult.Hit)?.document, bound)
+    val preferShared = SharedLyricReadPreference.preferShared
+    val selected = remember(base, result, preference, bound, preferShared) {
+        chooseSharedLyrics(base, (result as? SharedReadResult.Hit)?.document, bound, preferShared)
             ?.let { MeloXLyricScriptConverter.convert(LyricTimelineProcessor.process(it), preference.script) }
     }
     val status = when (val current = result) {

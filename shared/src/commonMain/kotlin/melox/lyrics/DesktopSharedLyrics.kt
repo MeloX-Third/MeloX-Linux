@@ -127,10 +127,14 @@ class DesktopSharedLyrics internal constructor(
 }
 
 /** Only genuine improvements over an existing provider document; never replace a manually bound version. */
-fun chooseSharedLyrics(base: LyricsDocument?, candidate: LyricsDocument?, manuallyBound: Boolean): LyricsDocument? {
+fun chooseSharedLyrics(base: LyricsDocument?, candidate: LyricsDocument?, manuallyBound: Boolean): LyricsDocument? =
+    chooseSharedLyrics(base, candidate, manuallyBound, preferShared = false)
+
+/** Choosing the shared version never opts into transport; the player can switch using an existing result. */
+fun chooseSharedLyrics(base: LyricsDocument?, candidate: LyricsDocument?, manuallyBound: Boolean, preferShared: Boolean): LyricsDocument? {
     if (manuallyBound || candidate == null || candidate.lines.isEmpty()) return null
     if (base == null || base.lines.isEmpty()) return candidate
-    if (base.source == LyricSource.AmlL || base.quality == LyricQuality.Authored) return null
+    if (!preferShared && (base.source == LyricSource.AmlL || base.quality == LyricQuality.Authored)) return null
     val ratio = candidate.lines.size.toDouble() / base.lines.size
     if (ratio !in 0.5..2.0) return null
     // Do not replace a different recording solely because it has a comparable number of lines.
@@ -141,7 +145,7 @@ fun chooseSharedLyrics(base: LyricsDocument?, candidate: LyricsDocument?, manual
         doc.lines.all { it.timeMs == 0L } && doc.quality == LyricQuality.Fallback -> 0
         else -> 1
     }
-    if (rank(candidate) <= rank(base)) return null
+    if (!preferShared && rank(candidate) <= rank(base)) return null
     // Exact text+time only: no borrowing translations from a different line or recording.
     val old = base.lines.associateBy { it.timeMs to it.text }
     return candidate.copy(lines = candidate.lines.map { line ->
