@@ -123,6 +123,13 @@ private fun NeteaseHome(
     var activeAction by remember { mutableStateOf<String?>(null) }
     var dailySongs by remember { mutableStateOf<List<melox.model.SearchSong>>(emptyList()) }
     var desktopActionKey by remember { mutableStateOf("daily_songs") }
+    var dailyHistoryOpen by remember { mutableStateOf(false) }
+    suspend fun openDailyRecommendations() {
+        error = melox.ui.desktop.openDesktopDailyRecommendations { songs ->
+            desktopActionKey = "daily_songs"
+            dailySongs = songs
+        }
+    }
     var recentSongs by remember { mutableStateOf<List<melox.model.SearchSong>>(emptyList()) }
     var homePodcast by remember { mutableStateOf<melox.network.MeloXPodcast?>(null) }
     var accountId by remember { mutableStateOf<Long?>(null) }
@@ -195,6 +202,7 @@ private fun NeteaseHome(
                 try {
                     error = null
                     when (title) {
+                        "每日推荐" -> openDailyRecommendations()
                         "热歌榜" -> {
                             val chart = content?.chartPlaylists?.firstOrNull { it.name.contains("热歌榜") || it.id == 3_778_678L }
                                 ?: withContext(Dispatchers.IO) { client.playlistDetail(3_778_678L).summary }
@@ -247,7 +255,10 @@ private fun NeteaseHome(
                 try { homePodcast = podcastClient.podcastDetail(id) ?: error("网易云没有返回播客信息") }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (failure: Exception) { error = failure.message }
-            } }, onTool = onOpenTool)
+            } }, onTool = onOpenTool, onDailyHistory = { dailyHistoryOpen = true })
+        melox.ui.navigation.MeloXDetailOverlay(dailyHistoryOpen.takeIf { it }, { dailyHistoryOpen = false }) {
+            melox.ui.desktop.MeloXDesktopDailyHistory { dailyHistoryOpen = false }
+        }
         melox.ui.navigation.MeloXDetailOverlay(dailySongs.takeIf { it.isNotEmpty() }, { dailySongs = emptyList() }) { songs ->
             DailySongsPage(songs, onBack = { dailySongs = emptyList() }, title = melox.ui.desktop.desktopString("ui.home.action.$desktopActionKey"))
         }
@@ -295,14 +306,25 @@ private fun NeteaseHome(
         blocks.forEach { block ->
         if (block.section == "QuickActions") {
             item {
+                androidx.compose.material3.TextButton(
+                    onClick = { dailyHistoryOpen = true },
+                    modifier = Modifier.padding(horizontal = 20.dp).testTag("home-daily-history"),
+                ) { Text(melox.ui.desktop.desktopPlatformString("daily-history")) }
                 HomeQuickActionsRow(activeAction, neteaseActions()) { action ->
                     if (action.tool != null) { onOpenTool(action.tool); return@HomeQuickActionsRow }
                     activeAction = action.title
                     error = null
                     scope.launch {
+                        if (action.title == "每日推荐") {
+                            try { openDailyRecommendations() }
+                            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                            catch (failure: Exception) { error = failure.message ?: "每日推荐加载失败" }
+                            finally { activeAction = null }
+                            return@launch
+                        }
                         runCatching { withContext(Dispatchers.IO) { action.run(client, session) } }
                             .onSuccess { songs ->
-                                if (action.title in setOf("每日推荐", "热歌榜", "私人雷达") && songs.isNotEmpty()) {
+                                if (action.title in setOf("热歌榜", "私人雷达") && songs.isNotEmpty()) {
                                     desktopActionKey = action.title
                                     dailySongs = songs
                                 }
@@ -323,6 +345,9 @@ private fun NeteaseHome(
         if (content != null && blocks.none { it.section != "QuickActions" } && error == null) {
             item { Text("网易云音乐当前没有返回可展示内容", Modifier.padding(horizontal = 20.dp), color = MeloXColors.pageOnBackground().copy(alpha = .5f)) }
         }
+    }
+    melox.ui.navigation.MeloXDetailOverlay(dailyHistoryOpen.takeIf { it }, { dailyHistoryOpen = false }) {
+        melox.ui.desktop.MeloXDesktopDailyHistory { dailyHistoryOpen = false }
     }
     melox.ui.navigation.MeloXDetailOverlay(dailySongs.takeIf { it.isNotEmpty() }, { dailySongs = emptyList() }) { songs ->
         MeloXProviderSongListDetail(songs, desktopActionKey) { dailySongs = emptyList() }

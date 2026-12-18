@@ -88,6 +88,7 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     General("general", "⚙"),
     Appearance("appearance", "✦"),
     Content("content", "▦"),
+    DailyHistory("daily_history", "▦"),
     TabLayout("tabs", "▥"),
     Playback("playback", "♫"),
     Lyrics("lyrics", "❞"),
@@ -107,13 +108,13 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     Developer("developer", "⌘"),
     Experimental("experimental", "✦"),
     ;
-    val title: String get() = if (this == PlaylistMigration) "歌单迁移" else pinnedString("settings_route_$resourceKey")
-    val subtitle: String get() = if (this == PlaylistMigration) "预览并复制歌单到本地曲库" else pinnedString(if (this == Privacy) "settings_privacy_personalization" else "settings_sub_$resourceKey")
-    val keywords: String get() = if (this == PlaylistMigration) "歌单 迁移 导入 音源 playlist transfer" else pinnedString(if (this == Privacy) "settings_privacy_algorithm" else "settings_kw_$resourceKey")
+    val title: String get() = if (this == PlaylistMigration) "歌单迁移" else if (this == DailyHistory) melox.ui.desktop.desktopPlatformString("daily-history") else pinnedString("settings_route_$resourceKey")
+    val subtitle: String get() = if (this == PlaylistMigration) "预览并复制歌单到本地曲库" else if (this == DailyHistory) melox.ui.desktop.desktopPlatformString("daily-history-description") else pinnedString(if (this == Privacy) "settings_privacy_personalization" else "settings_sub_$resourceKey")
+    val keywords: String get() = if (this == PlaylistMigration) "歌单 迁移 导入 音源 playlist transfer" else if (this == DailyHistory) "$title history daily archive 日推" else pinnedString(if (this == Privacy) "settings_privacy_algorithm" else "settings_kw_$resourceKey")
 }
 
 private val SettingsSections = listOf(
-    "settings_section_app" to listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.Storage, SettingsRoute.PlaylistMigration),
+    "settings_section_app" to listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory, SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.Storage, SettingsRoute.PlaylistMigration),
     "settings_section_more" to listOf(SettingsRoute.Features, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether,
         SettingsRoute.TabLayout, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics),
     "settings_section_about" to listOf(SettingsRoute.RemoteConfig, SettingsRoute.About, SettingsRoute.Legal, SettingsRoute.Developer, SettingsRoute.Experimental),
@@ -154,7 +155,9 @@ fun SettingsScreen(
         // its requester attached before that effect, just as in the legacy branch.
         CompositionLocalProvider(melox.ui.desktop.LocalDesktopSettingsPresentation provides true) {
         Box(Modifier.fillMaxSize().focusRequester(detailFocus).focusable()) {
-        DesktopSettingsLayout(
+        if (route == SettingsRoute.DailyHistory) {
+            melox.ui.desktop.MeloXDesktopDailyHistory { route = null }
+        } else DesktopSettingsLayout(
             selected = route ?: SettingsRoute.General,
             onSelected = { route = it },
             currentSource = currentSource,
@@ -246,8 +249,8 @@ private val DesktopSettingsRoutes = listOf(
 )
 
 private fun desktopSettingsGroup(route: SettingsRoute): List<SettingsRoute> = when (route) {
-    SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content ->
-        listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content)
+    SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory ->
+        listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory)
     SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether ->
         listOf(SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether)
     SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics ->
@@ -303,7 +306,7 @@ private fun DesktopSettingsLayout(
                 ) {
                     DesktopSettingsRoutes.forEach { destination ->
                         val active = when (destination) {
-                            SettingsRoute.General -> selected in setOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content)
+                            SettingsRoute.General -> selected in setOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory)
                             SettingsRoute.Features -> selected in setOf(SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether)
                             SettingsRoute.Playback -> selected in setOf(SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics)
                             SettingsRoute.Storage -> selected == SettingsRoute.Storage || selected == SettingsRoute.PlaylistMigration
@@ -466,6 +469,10 @@ private fun SettingsDetail(
     onOpenMessages: () -> Unit,
     onBack: () -> Unit,
 ) {
+    if (route == SettingsRoute.DailyHistory) {
+        melox.ui.desktop.MeloXDesktopDailyHistory(onBack)
+        return
+    }
     melox.ui.glass.MeloXPinnedListPage(route.title, onNavigateBack = onBack,
         bottomPadding = MeloXBottomContentClearanceDp,
         modifier = Modifier.testTag("settings-${route.name.lowercase()}")) {
@@ -480,6 +487,7 @@ private fun SettingsDetail(
 @Composable
 private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSource, onOpenMessages: () -> Unit) {
     when (route) {
+        SettingsRoute.DailyHistory -> Text(route.subtitle)
         SettingsRoute.General -> GeneralSettings()
         SettingsRoute.Appearance -> AppearanceSettings()
         SettingsRoute.Content -> ContentSettings()
