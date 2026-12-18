@@ -65,6 +65,7 @@ internal fun MeloXDesktopSearchScaffold(
     onOpenMedia: (MeloXSearchMediaItem) -> Unit,
     onSongMenu: (SearchSong, IntOffset?) -> Unit,
     onRetry: () -> Unit,
+    sourcePicker: (@Composable () -> Unit)? = null,
 ) {
     CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily,
         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)) {
@@ -73,9 +74,17 @@ internal fun MeloXDesktopSearchScaffold(
                 Spacer(Modifier.weight(1f))
                 DesktopSearchField(query, onQuery, onSubmit, suggestions, onSuggestion, desktopString(searchCopy.promptKey))
                 Spacer(Modifier.weight(1f))
-                DesktopSearchScope(searchCopy, onScope)
+                // A sole catalog scope is not a choice. The active-source picker below already names it.
+                if (searchCopy.libraryAvailable) DesktopSearchScope(searchCopy, onScope)
             }
             HorizontalDivider(thickness = .5.dp)
+            if (sourcePicker != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) { sourcePicker() }
+                }
+                HorizontalDivider(thickness = .5.dp)
+            }
             if (query.isNotEmpty()) {
                 DesktopSearchKindPicker(kinds.filter { it != MeloXSearchKind.Users }, kind, onKind)
                 HorizontalDivider(thickness = .5.dp)
@@ -90,7 +99,7 @@ internal fun MeloXDesktopSearchScaffold(
                         desktopString(searchCopy.idleKey))
                     kind == MeloXSearchKind.Songs && (songs.isNotEmpty() || providerSongs.isNotEmpty()) -> {
                         if (songs.isNotEmpty()) DesktopSearchSongs(songs, onPlaySong, onSongMenu)
-                        else DesktopSearchProviderSongs(providerSongs, onPlayProvider)
+                        else DesktopSearchProviderSongs(providerSongs, onPlayProvider, onSongMenu)
                     }
                     songs.isEmpty() && providerSongs.isEmpty() && media.isEmpty() -> DesktopSearchUnavailable(
                         desktopString("ui.desktop.search.no_match.title"), desktopString(searchCopy.emptyKey))
@@ -191,13 +200,13 @@ private fun DesktopSearchSongs(songs: List<SearchSong>, onPlay: (SearchSong) -> 
 }
 
 @Composable
-private fun DesktopSearchProviderSongs(tracks: List<MusicTrack>, onPlay: (MusicTrack) -> Unit) {
+private fun DesktopSearchProviderSongs(tracks: List<MusicTrack>, onPlay: (MusicTrack) -> Unit, onSongMenu: (SearchSong, IntOffset?) -> Unit) {
     val scroll = rememberLazyListState()
     LazyColumn(Modifier.fillMaxSize().desktopPromotedDragScroll(scroll), state = scroll,
         contentPadding = PaddingValues(horizontal = 34.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(tracks, key = { _, it -> "${it.id.source.storageValue}:${it.id.value}" }) { index, track ->
             DesktopCollectionTrackRow(index + 1, MeloXLegacyUiBridge.track(track), false, false, false,
-                { onPlay(track) }, onMore = null, showsArtwork = true)
+                { onPlay(track) }, onMore = { anchor -> onSongMenu(MeloXLegacyUiBridge.track(track), anchor) }, showsArtwork = true)
         }
     }
 }

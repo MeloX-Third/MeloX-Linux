@@ -445,7 +445,21 @@ fun SearchScreen(
                 },
                 searchCopy = melox.search.desktopSearchCopy(source.storageValue, source.displayName,
                     unifiedEnabled && kind == MeloXSearchKind.Songs, libraryScope) { melox.ui.desktop.desktopString(it) },
-                onScope = { libraryScope = it; skipSearchDebounce = true; searchTrigger += 1 },
+                sourcePicker = {
+                    val choices = melox.music.provider.MusicProviderSelectionStore.visibleSources().filter { item ->
+                        item == MusicSource.Netease || providerRegistry[item] is SearchCapability
+                    }.map { item ->
+                        item to melox.search.desktopCatalogLabel(item.storageValue, item.displayName) { key -> melox.ui.desktop.desktopString(key) }
+                    }
+                    melox.ui.desktop.DesktopSettingsPicker(melox.ui.desktop.desktopString("ui.desktop.search.active_source"), source, choices,
+                        "desktop-search-source", enabled = choices.isNotEmpty()) { selected ->
+                        if (selected != source) {
+                            libraryScope = false
+                            melox.ui.navigation.MeloXSearchLaunchBus.post(query, kind, selected)
+                        }
+                    }
+                },
+                onScope = { libraryScope = it && source == MusicSource.Netease; skipSearchDebounce = true; searchTrigger += 1 },
                 kinds = availableKinds,
                 kind = kind,
                 onKind = { kind = it },
