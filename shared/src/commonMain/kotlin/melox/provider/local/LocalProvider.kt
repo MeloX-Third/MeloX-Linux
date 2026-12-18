@@ -148,8 +148,14 @@ class LocalProvider(
         else PlaybackResolution.Playable(file.canonicalPath, requestedQuality = quality, format = file.extension.lowercase())
     }
 
+    internal suspend fun localSidecar(track: MusicTrack): LyricsDocument? = withContext(Dispatchers.IO) {
+        if(track.id.source!=MusicSource.Local) return@withContext null
+        repository.track(track.id.value)?.let {LocalLyricsFiles.read(it.contentUri)}
+    }
+
     override suspend fun lyrics(track: MusicTrack): LyricsDocument = withContext(Dispatchers.IO) {
         val local = repository.track(track.id.value) ?: return@withContext LyricsDocument(emptyList())
+        LocalLyricsFiles.read(local.contentUri)?.let { return@withContext it }
         local.cachedLyrics?.let { return@withContext it }
         val id = local.recognizedNeteaseId ?: return@withContext LyricsDocument(emptyList())
         AmlldbLyricsClient().lyrics(id).also { document ->

@@ -69,6 +69,7 @@ class MeloXLyricsLoad(
         val initial = load(key)
         requireCurrent(key)
         emit(initial)
+        if(track.id.source==MusicSource.Local && initial.source==LyricSource.Local) return@flow
         if (track.id.source == MusicSource.Bilibili || !key.automatic || initial.source == LyricSource.AmlL || initial.lines.isEmpty()) return@flow
         val upgrade = synchronized(lock) {
             requireCurrent(key)
@@ -80,7 +81,7 @@ class MeloXLyricsLoad(
             val processed = process(authored, key.preference)
             synchronized(lock) {
                 requireCurrent(key)
-                cache[key] = processed
+                if(track.id.source!=MusicSource.Local) cache[key] = processed
             }
             emit(processed)
         } finally {
@@ -97,13 +98,13 @@ class MeloXLyricsLoad(
     private suspend fun load(key: Key): LyricsDocument {
         val pending = synchronized(lock) {
             requireCurrent(key)
-            cache[key]?.let { return it }
+            if(key.track.id.source!=MusicSource.Local) cache[key]?.let { return it }
             inFlight.getOrPut(key) {
                 workerScope.async {
                     val document = process(loadDocument(key), key.preference)
                     synchronized(lock) {
                         requireCurrent(key)
-                        if (document.lines.isNotEmpty()) cache[key] = document
+                        if (key.track.id.source!=MusicSource.Local && document.lines.isNotEmpty()) cache[key] = document
                     }
                     document
                 }
@@ -120,6 +121,11 @@ class MeloXLyricsLoad(
 
     private suspend fun loadDocument(key: Key): LyricsDocument {
         val (track, automatic, binding, preference, registry) = key
+        if(track.id.source==MusicSource.Local) {
+            val local=if(registry==null) melox.provider.local.LocalProvider()
+                else registry[MusicSource.Local] as? melox.provider.local.LocalProvider
+            local?.localSidecar(track)?.let { return it }
+        }
         if (!automatic) return safe { sources.provider(track, registry, preference) }
         if (track.id.source == MusicSource.Bilibili) {
             return sources.bilibili(track, registry, key.bilibiliAlignment, preference)
