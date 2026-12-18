@@ -501,11 +501,7 @@ private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSourc
         SettingsRoute.ListenTogether -> ListenTogetherSettings()
         SettingsRoute.Storage -> PinnedStorageSettings()
         SettingsRoute.PlaylistMigration -> {
-            PlaylistTransferHub {
-                val transfer = remember { melox.music.migration.DesktopPlaylistTransfer() }
-                PlaylistTransferContent(transfer.sources, { it.displayName }, { it.storageValue }, { it.title },
-                    transfer::lists, transfer::preview, transfer::confirm)
-            }
+            PlaylistTransferHub { DesktopPlaylistImport() }
         }
         SettingsRoute.Features -> FeatureSettings()
         SettingsRoute.Messages -> MessagesSettings(onOpenMessages)
