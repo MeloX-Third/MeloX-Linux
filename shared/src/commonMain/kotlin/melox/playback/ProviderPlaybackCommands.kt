@@ -70,7 +70,8 @@ internal fun MusicQuality.toCommonTier(): AudioQualityTier = when (this) {
     MusicQuality.Lossless -> AudioQualityTier.Lossless
     MusicQuality.HiResolution -> AudioQualityTier.HiResolution
     MusicQuality.HighDefinitionSurround,
-    MusicQuality.ImmersiveSurround -> AudioQualityTier.Immersive
+    MusicQuality.ImmersiveSurround,
+    MusicQuality.Dolby -> AudioQualityTier.Immersive
     MusicQuality.UltraClearMaster -> AudioQualityTier.Master
 }
 

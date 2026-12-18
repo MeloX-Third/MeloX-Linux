@@ -55,9 +55,7 @@ class NeteaseQualityClient(
                 uri = "/api/v3/song/detail",
                 data = JSONObject().put("c", songs.toString()),
             )
-            val song = response.optJSONArray("songs")?.optJSONObject(0)
-                ?: return@runCatching SongAudioAvailability.Unknown
-            parseAvailability(song)
+            parseQualityAvailability(response, songId)
         }.getOrDefault(SongAudioAvailability.Unknown)
     }
 
@@ -111,14 +109,14 @@ class NeteaseQualityClient(
                         throw IOException("no URL for ${candidate.apiLevel}")
                     }
 
-                val actual = MusicQuality.fromApiLevel(
-                    source.optString("level").takeIf(String::isNotBlank),
-                ) ?: candidate
+                val actual = negotiatedQuality(source, candidate)
 
                 MusicQualityRuntime.recordActual(
                     songId = songId,
                     requested = requestedQuality,
                     actual = actual,
+                    bitrate = source.optInt("br").takeIf { it > 0 },
+                    format = source.optString("type").takeUnless { it.isBlank() || it == "null" },
                 )
                 logInfo(
                     TAG,
@@ -215,7 +213,7 @@ class NeteaseQualityClient(
                     ?: throw IOException("download route returned no source")
                 val rawUrl = data.optString("url").takeIf(::isUsableHttpUrl)
                     ?: throw IOException("download route returned no URL")
-                val actual = MusicQuality.fromApiLevel(data.optString("level").takeIf(String::isNotBlank)) ?: candidate
+                val actual = negotiatedQuality(data, candidate)
                 return NeteasePlaybackSource(
                     url = secureUrl(rawUrl),
                     bitrate = data.optInt("br").takeIf { it > 0 },
@@ -230,30 +228,6 @@ class NeteaseQualityClient(
         // the account-specific download route is unavailable.
         return runCatching { playbackSourceBlocking(songId, requestedQuality) }
             .getOrElse { throw IOException("无法取得下载音源", lastError ?: it) }
-    }
-
-    private fun parseAvailability(song: JSONObject): SongAudioAvailability {
-        fun resource(key: String): SongAudioResource? {
-            val value = song.optJSONObject(key) ?: return null
-            return SongAudioResource(
-                bitrate = value.optInt("br").takeIf { it > 0 },
-                sampleRate = value.optInt("sr").takeIf { it > 0 },
-                size = value.optLong("size").takeIf { it > 0L },
-            )
-        }
-
-        val keys = listOf("l", "m", "h", "sq", "hr", "je", "sk", "jm")
-        return SongAudioAvailability(
-            standard = resource("l"),
-            medium = resource("m"),
-            high = resource("h"),
-            lossless = resource("sq"),
-            hiResolution = resource("hr"),
-            highDefinitionSurround = resource("je"),
-            immersiveSurround = resource("sk"),
-            ultraClearMaster = resource("jm"),
-            isKnown = keys.any(song::has),
-        )
     }
 
     private fun eapi(

@@ -31,6 +31,7 @@ internal fun desktopQualityTitle(quality: melox.audio.MusicQuality): String = de
     melox.audio.MusicQuality.HighDefinitionSurround -> "hd_surround"
     melox.audio.MusicQuality.ImmersiveSurround -> "immersive_surround"
     melox.audio.MusicQuality.UltraClearMaster -> "master"
+    melox.audio.MusicQuality.Dolby -> "dolby"
 })
 
 /** Windows-only integration labels: no corresponding toggle exists in the macOS source. */

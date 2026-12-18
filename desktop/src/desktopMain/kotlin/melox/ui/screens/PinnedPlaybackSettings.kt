@@ -21,6 +21,7 @@ internal fun qualityTitle(quality: MusicQuality) = pinnedString("settings_qualit
     MusicQuality.Standard -> "standard"; MusicQuality.High -> "high"; MusicQuality.Lossless -> "lossless"
     MusicQuality.HiResolution -> "hires"; MusicQuality.HighDefinitionSurround -> "surround"
     MusicQuality.ImmersiveSurround -> "immersive"; MusicQuality.UltraClearMaster -> "master"
+    MusicQuality.Dolby -> "dolby"
 })
 
 @Composable
