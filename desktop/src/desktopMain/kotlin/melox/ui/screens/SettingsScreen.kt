@@ -97,7 +97,7 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     Recognition("recognition", "⌁"),
     ListenTogether("listen_together", "◎"),
     Storage("storage", "▰"),
-    PlaylistMigration("playlist_migration", "⇄"),
+    PlaylistMigration("playlist_migration", "⇥"),
     Features("features", "☷"),
     Messages("messages", "✉"),
     RemoteConfig("remote_config", "⌁"),
