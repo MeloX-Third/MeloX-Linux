@@ -25,32 +25,24 @@ internal suspend fun PlaylistCapability.containsNativeTrack(playlist: MusicPlayl
     error("喜爱曲库过大，尚未完整读取，未更改喜爱状态")
 }
 
-/** Loads all available pages without assuming a provider's first-page limit is the total. */
-suspend fun PlaylistCapability.loadAllPlaylistTracks(
-    playlist: MusicPlaylistSummary,
-    pageSize: Int = 200,
-): MusicPlaylistDetail {
-    val first = playlistDetail(playlist, page = 1, pageSize = pageSize)
+/** Bound incomplete or looping providers without throwing away legitimate repeated playlist memberships. */
+suspend fun PlaylistCapability.loadAllPlaylistTracks(playlist: MusicPlaylistSummary, pageSize: Int = 200): MusicPlaylistDetail {
+    val size = pageSize.coerceIn(1, 200)
+    val first = playlistDetail(playlist, page = 1, pageSize = size)
     val tracks = first.tracks.toMutableList()
-    val target = maxOf(
-        first.total ?: 0L,
-        first.summary.trackCount?.toLong() ?: 0L,
-        tracks.size.toLong(),
-    )
-    var page = 2
-    while (tracks.size < target && page <= 100) {
-        val before = tracks.size
-        val next = playlistDetail(playlist, page = page, pageSize = pageSize)
+    var target = listOfNotNull(first.total, first.summary.trackCount?.toLong(), playlist.trackCount?.toLong()).filter { it > 0L }.maxOrNull()
+    var lastSize = first.tracks.size
+    val seenPages = hashSetOf(first.tracks.map { it.id })
+    for (page in 2..100) {
+        currentCoroutineContext().ensureActive()
+        if (lastSize == 0 || target?.let { tracks.size >= it } == true) break
+        val next = playlistDetail(playlist, page = page, pageSize = size)
+        lastSize = next.tracks.size
+        if (lastSize == 0 || !seenPages.add(next.tracks.map { it.id })) break
+        target = listOfNotNull(target, next.total, next.summary.trackCount?.toLong()).maxOrNull()
+        // Different playlist memberships can legitimately contain the same track.
         tracks += next.tracks
-        val distinct = tracks.distinctBy { it.id.value }
-        tracks.clear()
-        tracks += distinct
-        if (tracks.size == before || next.tracks.isEmpty()) break
-        page++
     }
-    return first.copy(
-        summary = first.summary.copy(trackCount = tracks.size),
-        tracks = tracks,
-        total = maxOf(first.total ?: 0L, tracks.size.toLong()).takeIf { it > 0L },
-    )
+    return first.copy(summary = first.summary.copy(trackCount = tracks.size), tracks = tracks,
+        total = maxOf(target ?: 0L, tracks.size.toLong()).takeIf { it > 0L })
 }

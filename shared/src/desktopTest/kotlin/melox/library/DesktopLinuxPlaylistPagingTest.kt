@@ -21,4 +21,20 @@ class DesktopLinuxPlaylistPagingTest {
         assertEquals(items, provider.loadAllPlaylistTracks(p,1).tracks)
         assertEquals(listOf(1,2),calls)
     }
+    @Test fun acceptsProviderPageLimitWithoutAdvertisedTotalAndKeepsRepeatedMemberships() = runBlocking {
+        val p = MusicPlaylistSummary(MusicResourceId(MusicSource.Local, "fixture"), "Playlist")
+        fun track(id: String) = MusicTrack(MusicResourceId(MusicSource.Local,id),id,emptyList())
+        val pages = listOf(listOf(track("a"),track("b")), listOf(track("b"),track("c")), emptyList())
+        val calls = mutableListOf<Int>()
+        val provider = object : PlaylistCapability {
+            override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
+                calls += page
+                return MusicPlaylistDetail(p,pages[page-1],total=null)
+            }
+        }
+        val got = provider.loadAllPlaylistTracks(p,200)
+        assertEquals(listOf("a","b","b","c"),got.tracks.map { it.id.value })
+        assertEquals(4,got.summary.trackCount)
+        assertEquals(listOf(1,2,3),calls)
+    }
 }
