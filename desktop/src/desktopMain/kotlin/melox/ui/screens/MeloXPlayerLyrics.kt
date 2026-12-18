@@ -75,7 +75,16 @@ internal class MeloXPlayerLyricsState(val track: MusicTrack) {
     var document by mutableStateOf<LyricsDocument?>(null)
     var loading by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
-    var shareIndex by mutableStateOf<Int?>(null)
+    var shareSnapshot by mutableStateOf<VisibleLyricShare?>(null)
+        private set
+
+    fun shareVisible(lines: List<LyricLine>, selectedLine: Int) {
+        shareSnapshot = VisibleLyricShare.capture(track.id, lines, selectedLine)
+    }
+
+    fun dismissShare(snapshot: VisibleLyricShare? = shareSnapshot) {
+        if (shareSnapshot === snapshot) shareSnapshot = null
+    }
 }
 
 internal val LocalMeloXPlayerLyrics = staticCompositionLocalOf<MeloXPlayerLyricsState?> { null }
@@ -137,7 +146,7 @@ internal fun LyricsPage(
     onInterfaceVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val owner = LocalMeloXPlayerLyrics.current ?: rememberMeloXPlayerLyrics(track)
+    val owner = LocalMeloXPlayerLyrics.current?.takeIf { it.track.id == track.id } ?: rememberMeloXPlayerLyrics(track)
     CompositionLocalProvider(LocalMeloXPlayerLyrics provides owner) {
         VisibleSharedLyrics(track, owner, interactive, modifier) { inner ->
             LyricsPageContent(track, sourceColor, interactive, interfaceHidden, onInterfaceInteraction, onInterfaceVisibilityChange, inner)
@@ -358,7 +367,7 @@ private fun LyricsPageContent(
                             interactionSource = remember { LyricTouchInteractionSource() },
                             indication = androidx.compose.foundation.LocalIndication.current,
                             onClick = { if (canTap) { onInterfaceInteraction(); PlaybackCommands.playerController()?.seekTo(line.timeMs) } },
-                            onLongClick = if (canShare) ({ onInterfaceInteraction(); state.shareIndex = index }) else null)
+                            onLongClick = if (canShare) ({ onInterfaceInteraction(); state.shareVisible(lines, index) }) else null)
                         .padding(horizontal = surface.horizontalInset.dp),
                         horizontalAlignment = if (flipped) Alignment.End else Alignment.Start) {
                         beforeLead.forEach {
@@ -434,8 +443,17 @@ private fun lyricEmphasis(focus: Float, dim: Float): Float {
 }
 
 @Composable
-internal fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, lines: List<LyricLine>, initial: Int, onDismiss: () -> Unit) {
-    var selected by remember(lines, initial) { mutableStateOf(setOf(initial)) }
+internal fun MeloXLyricShareHost(track: MusicTrack, sourceColor: Color, owner: MeloXPlayerLyricsState) {
+    val snapshot = owner.shareSnapshot?.takeIf { it.trackId == track.id } ?: return
+    key(snapshot) {
+        MeloXLyricSharePanel(track, sourceColor, snapshot) { owner.dismissShare(snapshot) }
+    }
+}
+
+@Composable
+private fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, snapshot: VisibleLyricShare, onDismiss: () -> Unit) {
+    val lines = snapshot.lines
+    var selected by remember(snapshot) { mutableStateOf(setOf(snapshot.initialIndex)) }
     var status by remember { mutableStateOf<String?>(null) }
     var generating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -445,9 +463,11 @@ internal fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, lines: 
     CompositionLocalProvider(LocalMeloXLayerBackdrop provides null) {
     Column(Modifier.fillMaxSize().testTag("lyric-share").zIndex(200f).background(MaterialTheme.colorScheme.background)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("取消", color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onDismiss).padding(8.dp))
+            Text("取消", color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("lyric-share-cancel").clickable(onClick = onDismiss).padding(8.dp))
             Text("分享歌词", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Text("全选", color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { selected = lines.indices.toSet() }.padding(8.dp))
+            Text("全选", color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("lyric-share-select-all").clickable { selected = lines.indices.toSet() }.padding(8.dp))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             MeloXArtworkImage(track.artworkUrl, sourceColor, Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)))
@@ -468,7 +488,8 @@ internal fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, lines: 
                     index - 1 in selected && index + 1 !in selected -> 14.dp
                     else -> 5.dp
                 }
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(radius))
+                Box(Modifier.fillMaxWidth().testTag("lyric-share-row-$index")
+                    .semantics { this.selected = chosen }.clip(RoundedCornerShape(radius))
                     .background(if (chosen) MaterialTheme.colorScheme.primary.copy(alpha = .18f) else MaterialTheme.colorScheme.surface)
                     .clickable { selected = if (chosen) selected - index else selected + index }
                     .padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -477,15 +498,16 @@ internal fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, lines: 
                 }
             }
         }
-        status?.let { Text(it, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
+        status?.let { Text(it, fontSize = 12.sp,
+            modifier = Modifier.testTag("lyric-share-status").padding(horizontal = 20.dp, vertical = 4.dp)) }
         Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ShareAction("分享文本", selected.isNotEmpty() && !generating, Modifier.weight(1f)) {
-                val text = selected.sorted().mapNotNull(lines::getOrNull).joinToString("\n") { it.text } + "\n——《${track.title}》 · ${track.artistText}"
+            ShareAction("复制原文", selected.isNotEmpty() && !generating, Modifier.weight(1f).testTag("lyric-share-copy")) {
+                val text = snapshot.originalText(selected, track.title, track.artistText) ?: return@ShareAction
                 runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
                     .onSuccess { status = "歌词文本已复制，可粘贴分享" }.onFailure { status = it.message ?: "复制失败" }
             }
             ShareAction(if (generating) "生成中…" else "生成图片", selected.isNotEmpty() && !generating, Modifier.weight(1f)) {
-                val chosen = selected.sorted().mapNotNull(lines::getOrNull)
+                val chosen = snapshot.selectedLines(selected)
                 generating = true
                 scope.launch {
                     try {

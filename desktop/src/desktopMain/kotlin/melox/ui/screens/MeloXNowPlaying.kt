@@ -141,7 +141,7 @@ fun MeloXNowPlayingScreen(
         currentPage = page
         if (rememberPage) MeloXSettingsPreferences.setString("playback_last_page", listOf("Artwork", "Lyrics", "Queue")[page])
     }
-    val lyrics = rememberMeloXPlayerLyrics(track)
+    val lyrics = LocalMeloXPlayerLyrics.current?.takeIf { it.track.id == track.id } ?: rememberMeloXPlayerLyrics(track)
     val queueSnapshot by PlaybackCommands.queue.collectAsState()
     val queuedIndex = melox.playback.classicQueueIndex(queueSnapshot.songs, queueSnapshot.index, track)
     val queuedSong = queuedIndex?.let { queueSnapshot.songs.getOrNull(it) }
@@ -288,10 +288,7 @@ fun MeloXNowPlayingScreen(
             MeloXPlayerOutputError(outputError, onDismiss = { outputError = null })
             MeloXPlayerPlaybackError(playerState, onRetry = { player?.play() })
         }
-        lyrics.shareIndex?.let { initial ->
-            MeloXLyricSharePanel(track, sourceColor, lyrics.document?.lines.orEmpty(), initial,
-                onDismiss = { lyrics.shareIndex = null })
-        }
+        MeloXLyricShareHost(track, sourceColor, lyrics)
     }
     }
 }
