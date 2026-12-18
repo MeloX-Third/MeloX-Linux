@@ -97,6 +97,7 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     Recognition("recognition", "⌁"),
     ListenTogether("listen_together", "◎"),
     Storage("storage", "▰"),
+    PlaylistMigration("playlist_migration", "⇄"),
     Features("features", "☷"),
     Messages("messages", "✉"),
     RemoteConfig("remote_config", "⌁"),
@@ -106,13 +107,13 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     Developer("developer", "⌘"),
     Experimental("experimental", "✦"),
     ;
-    val title: String get() = pinnedString("settings_route_$resourceKey")
-    val subtitle: String get() = pinnedString(if (this == Privacy) "settings_privacy_personalization" else "settings_sub_$resourceKey")
-    val keywords: String get() = pinnedString(if (this == Privacy) "settings_privacy_algorithm" else "settings_kw_$resourceKey")
+    val title: String get() = if (this == PlaylistMigration) "歌单迁移" else pinnedString("settings_route_$resourceKey")
+    val subtitle: String get() = if (this == PlaylistMigration) "预览并复制歌单到本地曲库" else pinnedString(if (this == Privacy) "settings_privacy_personalization" else "settings_sub_$resourceKey")
+    val keywords: String get() = if (this == PlaylistMigration) "歌单 迁移 导入 音源 playlist transfer" else pinnedString(if (this == Privacy) "settings_privacy_algorithm" else "settings_kw_$resourceKey")
 }
 
 private val SettingsSections = listOf(
-    "settings_section_app" to listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.Storage),
+    "settings_section_app" to listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.Storage, SettingsRoute.PlaylistMigration),
     "settings_section_more" to listOf(SettingsRoute.Features, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether,
         SettingsRoute.TabLayout, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics),
     "settings_section_about" to listOf(SettingsRoute.RemoteConfig, SettingsRoute.About, SettingsRoute.Legal, SettingsRoute.Developer, SettingsRoute.Experimental),
@@ -251,7 +252,7 @@ private fun desktopSettingsGroup(route: SettingsRoute): List<SettingsRoute> = wh
         listOf(SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether)
     SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics ->
         listOf(SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics)
-    SettingsRoute.Storage -> listOf(SettingsRoute.Storage)
+    SettingsRoute.Storage, SettingsRoute.PlaylistMigration -> listOf(SettingsRoute.Storage, SettingsRoute.PlaylistMigration)
     else -> listOf(SettingsRoute.RemoteConfig, SettingsRoute.About, SettingsRoute.Legal, SettingsRoute.Privacy, SettingsRoute.Developer, SettingsRoute.Experimental)
 }
 
@@ -305,7 +306,7 @@ private fun DesktopSettingsLayout(
                             SettingsRoute.General -> selected in setOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content)
                             SettingsRoute.Features -> selected in setOf(SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether)
                             SettingsRoute.Playback -> selected in setOf(SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics)
-                            SettingsRoute.Storage -> selected == SettingsRoute.Storage
+                            SettingsRoute.Storage -> selected == SettingsRoute.Storage || selected == SettingsRoute.PlaylistMigration
                             SettingsRoute.Developer -> selected in setOf(SettingsRoute.Developer, SettingsRoute.Experimental, SettingsRoute.RemoteConfig, SettingsRoute.About, SettingsRoute.Legal, SettingsRoute.Privacy)
                             else -> selected == destination
                         }
@@ -491,6 +492,11 @@ private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSourc
         SettingsRoute.Recognition -> RecognitionSettings()
         SettingsRoute.ListenTogether -> ListenTogetherSettings()
         SettingsRoute.Storage -> PinnedStorageSettings()
+        SettingsRoute.PlaylistMigration -> {
+            val transfer = remember { melox.music.migration.DesktopPlaylistTransfer() }
+            PlaylistTransferContent(transfer.sources, { it.displayName }, { it.storageValue }, { it.title },
+                transfer::lists, transfer::preview, transfer::confirm)
+        }
         SettingsRoute.Features -> FeatureSettings()
         SettingsRoute.Messages -> MessagesSettings(onOpenMessages)
         SettingsRoute.RemoteConfig -> RemoteConfigSettings()

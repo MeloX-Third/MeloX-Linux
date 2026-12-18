@@ -1,5 +1,6 @@
 package melox.provider.local
 
+import melox.platform.MeloXPreferences
 import melox.platform.getPreferences
 import melox.lyrics.LyricLine
 import melox.lyrics.LyricQuality
@@ -11,16 +12,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Small process-safe JSON index until the app adopts a database dependency. */
-class LocalMusicRepository {
-    private val preferences = getPreferences("melox_local_music")
+class LocalMusicRepository internal constructor(private val preferences: MeloXPreferences) {
+    constructor() : this(getPreferences("melox_local_music"))
+    private companion object { val lock = Any() }
+    internal fun <T> transaction(block: () -> T): T = synchronized(lock, block)
 
     @Synchronized
     fun tracks(): List<LocalTrackRecord> = readArray("tracks")
         .mapNotNull(::decodeTrack)
         .filterNot { it.contentUri.isBlank() }
 
-    @Synchronized
-    fun replaceTracks(value: List<LocalTrackRecord>) {
+    fun replaceTracks(value: List<LocalTrackRecord>) = transaction {
         val oldFavorites = tracks().associate { it.fileKey to it.isFavorite }
         writeTracks(value.map { track -> track.copy(isFavorite = oldFavorites[track.fileKey] ?: track.isFavorite) })
     }
@@ -36,14 +38,12 @@ class LocalMusicRepository {
     @Synchronized
     fun track(fileKey: String): LocalTrackRecord? = tracks().firstOrNull { it.fileKey == fileKey }
 
-    @Synchronized
-    fun setFavorite(fileKey: String, favorite: Boolean) {
+    fun setFavorite(fileKey: String, favorite: Boolean) = transaction {
         writeTracks(tracks().map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
     }
 
-    @Synchronized
-    fun updateRecognition(fileKey: String, song: melox.model.SearchSong): Boolean {
-        val current = tracks().firstOrNull { it.fileKey == fileKey } ?: return false
+    fun updateRecognition(fileKey: String, song: melox.model.SearchSong): Boolean = transaction {
+        val current = tracks().firstOrNull { it.fileKey == fileKey } ?: return@transaction false
         replaceTracks(tracks().map {
             if (it.fileKey != fileKey) it else it.copy(
                 recognizedNeteaseId = song.id,
@@ -53,14 +53,13 @@ class LocalMusicRepository {
                 recognizedArtworkUrl = song.artworkUrl,
             )
         })
-        return current.fileKey == fileKey
+        current.fileKey == fileKey
     }
 
-    @Synchronized
-    fun updateLyrics(fileKey: String, lyrics: LyricsDocument): Boolean {
-        if (tracks().none { it.fileKey == fileKey }) return false
+    fun updateLyrics(fileKey: String, lyrics: LyricsDocument): Boolean = transaction {
+        if (tracks().none { it.fileKey == fileKey }) return@transaction false
         replaceTracks(tracks().map { if (it.fileKey == fileKey) it.copy(cachedLyrics = lyrics) else it })
-        return true
+        true
     }
 
     @Synchronized
@@ -73,8 +72,7 @@ class LocalMusicRepository {
         LocalPlaylist(id, item.optString("name").ifBlank { "本地歌单" }, keys)
     }
 
-    @Synchronized
-    fun savePlaylist(playlist: LocalPlaylist) {
+    fun savePlaylist(playlist: LocalPlaylist) = transaction {
         val updated = playlists().filterNot { it.id == playlist.id } + playlist
         val array = JSONArray()
         updated.forEach { value ->
@@ -88,8 +86,7 @@ class LocalMusicRepository {
         preferences.putString("playlists", array.toString())
     }
 
-    @Synchronized
-    fun removePlaylist(id: String) {
+    fun removePlaylist(id: String) = transaction {
         val array = JSONArray()
         playlists().filterNot { it.id == id }.forEach { value ->
             array.put(
