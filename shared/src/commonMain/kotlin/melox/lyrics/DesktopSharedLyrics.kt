@@ -3,7 +3,8 @@ package melox.lyrics
 import java.io.IOException
 import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -34,29 +35,69 @@ class DesktopSharedLyrics internal constructor(
     private val client: OkHttpClient,
     private val now: () -> Long = System::nanoTime,
 ) {
+    // The media identity is used only for local cache ownership. It must never go on the wire.
+    private data class CacheKey(val mediaIdentity: String, val query: SharedSongQuery)
     private data class Cached(val value: LyricsDocument, val at: Long)
-    private val cache = object : LinkedHashMap<SharedSongQuery, Cached>(16, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SharedSongQuery, Cached>?): Boolean = size > 24
+    private val cache = object : LinkedHashMap<CacheKey, Cached>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, Cached>?): Boolean = size > 24
     }
-    private var generation = 0L
-    @Synchronized fun clear() { generation++; cache.clear() }
-    suspend fun lookup(query: SharedSongQuery): SharedReadResult {
-        if (!query.valid()) return SharedReadResult.Miss
-        val epoch = synchronized(this) {
-            cache[query]?.takeIf { (now() - it.at) in 0L..TimeUnit.MINUTES.toNanos(10) }?.let {
-                return SharedReadResult.Hit(it.value, cached = true)
-            }
-            generation
+    private val pending = mutableMapOf<CacheKey, Call>()
+    private val epoch = MutableStateFlow(0L)
+    val generation = epoch.asStateFlow()
+
+    fun clear() {
+        val old = synchronized(this) {
+            epoch.value++
+            cache.clear()
+            pending.values.toList().also { pending.clear() }
         }
+        old.forEach(Call::cancel)
+    }
+
+    suspend fun lookup(
+        query: SharedSongQuery,
+        mediaIdentity: String = "",
+        observedGeneration: Long = generation.value,
+    ): SharedReadResult {
+        if (!query.valid()) return SharedReadResult.Miss
+        val key = CacheKey(mediaIdentity, query)
         val url = endpoint.newBuilder().addQueryParameter("title", query.title)
             .addQueryParameter("artist", query.artist).addQueryParameter("duration", query.durationMs.toString()).build()
         val request = Request.Builder().url(url).get().header("Accept", "application/json").build()
-        val result = try {
-            suspendCancellableCoroutine<SharedReadResult> { cont ->
+        val answer = suspendCancellableCoroutine<SharedReadResult> { cont ->
+            synchronized(this) start@{
+                if (!cont.isActive || observedGeneration != epoch.value) {
+                    cont.resume(SharedReadResult.Unavailable)
+                    return@start
+                }
+                cache[key]?.takeIf { (now() - it.at) in 0L..TimeUnit.MINUTES.toNanos(10) }?.let {
+                    cont.resume(SharedReadResult.Hit(it.value, cached = true))
+                    return@start
+                }
                 val call = client.newCall(request)
-                cont.invokeOnCancellation { call.cancel() }
+                pending.put(key, call)?.cancel()
+                cont.invokeOnCancellation {
+                    synchronized(this) {
+                        if (pending[key] === call) pending.remove(key)
+                    }
+                    call.cancel()
+                }
                 call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) { cont.resume(SharedReadResult.Unavailable) }
+                    private fun finish(result: SharedReadResult) {
+                        val accepted = synchronized(this@DesktopSharedLyrics) complete@{
+                            if (pending[key] !== call) return@complete SharedReadResult.Unavailable
+                            pending.remove(key)
+                            if (!cont.isActive || observedGeneration != epoch.value) {
+                                return@complete SharedReadResult.Unavailable
+                            }
+                            if (result is SharedReadResult.Hit) cache[key] = Cached(result.document, now())
+                            result
+                        }
+                        cont.resume(accepted)
+                    }
+
+                    override fun onFailure(call: Call, e: IOException) = finish(SharedReadResult.Unavailable)
+
                     override fun onResponse(call: Call, response: Response) {
                         val decoded = try { response.use { r ->
                             when {
@@ -69,16 +110,12 @@ class DesktopSharedLyrics internal constructor(
                                 }
                             }
                         } } catch (_: Exception) { SharedReadResult.Unavailable }
-                        cont.resume(decoded)
+                        finish(decoded)
                     }
                 })
             }
-        } catch (e: CancellationException) { throw e } catch (_: IOException) { SharedReadResult.Unavailable }
-        return synchronized(this) {
-            if (epoch != generation) return@synchronized SharedReadResult.Unavailable
-            if (result is SharedReadResult.Hit) cache[query] = Cached(result.document, now())
-            result
         }
+        return if (observedGeneration == generation.value) answer else SharedReadResult.Unavailable
     }
     companion object {
         private const val MAX_BYTES = 512L * 1024L

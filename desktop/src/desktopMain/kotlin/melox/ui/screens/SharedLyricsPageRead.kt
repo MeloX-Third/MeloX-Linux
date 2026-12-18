@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.ensureActive
 import melox.lyrics.*
 import melox.music.model.MusicTrack
 import melox.platform.getPreferences
@@ -29,22 +30,22 @@ internal object SharedLyricReadPreference {
         prefs().putBoolean(preferKey, value)
         preferShared = value
     }
-    fun set(value: Boolean) {
+    fun set(value: Boolean, client: DesktopSharedLyrics) {
+        if (value == enabled) return
+        if (!value) client.clear()
         prefs().putBoolean(preferenceKey, value)
         enabled = value
-        if (!value) DesktopSharedLyrics.shared.clear()
     }
 }
 internal val LocalSharedLyricDocument = compositionLocalOf<LyricsDocument?> { null }
-internal val LocalSharedLyricLookup = staticCompositionLocalOf<suspend (SharedSongQuery) -> SharedReadResult> {
-    { query -> DesktopSharedLyrics.shared.lookup(query) }
-}
+internal val LocalSharedLyricClient = staticCompositionLocalOf { DesktopSharedLyrics.shared }
 
 @Composable
 internal fun SharedLyricReadSetting() {
+    val client = LocalSharedLyricClient.current
     MeloXIosListRow(title = desktopString("ui.shared_lyrics.opt_in"), subtitle = desktopString("ui.shared_lyrics.privacy"),
         showChevron = false, showTopSeparator = LocalSettingsGroupRowIndex.current.intValue++ > 0,
-        trailingContent = { MeloXGlassToggle(SharedLyricReadPreference.enabled, onCheckedChange = SharedLyricReadPreference::set,
+        trailingContent = { MeloXGlassToggle(SharedLyricReadPreference.enabled, onCheckedChange = { SharedLyricReadPreference.set(it, client) },
             modifier = Modifier.testTag(preferenceKey)) })
     if (SharedLyricReadPreference.enabled) {
         MeloXIosListRow(title = desktopString("ui.shared_lyrics.prefer"), subtitle = desktopString("ui.shared_lyrics.prefer_note"),
@@ -75,9 +76,17 @@ internal fun VisibleSharedLyrics(
             track.artists.map { it.name }, track.durationMs)
     }
     if (query == null) { content(modifier); return }
-    val lookup = LocalSharedLyricLookup.current
-    var result by remember(query, lookup) { mutableStateOf<SharedReadResult?>(null) }
-    LaunchedEffect(query, lookup) { result = lookup(query) }
+    val client = LocalSharedLyricClient.current
+    val generation by client.generation.collectAsState()
+    // The resource id, including its source, disambiguates identical-looking recordings.
+    // This id belongs to the local cache and effect, not to the endpoint payload.
+    val id = track.id
+    var result by remember(id, query, client, generation) { mutableStateOf<SharedReadResult?>(null) }
+    LaunchedEffect(id, query, client, generation) {
+        val reply = client.lookup(query, "${id.source.storageValue}:${id.value}", generation)
+        ensureActive()
+        if (SharedLyricReadPreference.enabled && client.generation.value == generation) result = reply
+    }
     val preference = requestedLyricPreference()
     val base = state.document
     val preferShared = SharedLyricReadPreference.preferShared

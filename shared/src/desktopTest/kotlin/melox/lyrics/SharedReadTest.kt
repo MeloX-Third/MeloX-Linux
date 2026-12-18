@@ -4,9 +4,12 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.json.JSONObject
@@ -76,6 +79,81 @@ class SharedReadTest {
             assertSame(SharedReadResult.Unavailable,late.await());assertFalse((c.lookup(query) as SharedReadResult.Hit).cached)
             assertEquals(2,count.get())
         } finally {release.countDown();s.stop(0)}
+    }
+
+    @Test fun sameWireMetadataButDifferentLocalMediaCannotReuseCache() = runBlocking {
+        val wire = CopyOnWriteArrayList<String>()
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext("/") { ex ->
+            wire += ex.requestURI.rawQuery
+            val b = body.replace("Example", "Version " + wire.size).toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) }
+        }
+        s.start()
+        try {
+            val c = client("http://127.0.0.1:${s.address.port}/")
+            fun text(hit: SharedReadResult) = (hit as SharedReadResult.Hit).document.lines.single().text
+            assertEquals("Version 1", text(c.lookup(query, "net:fixture-a")))
+            assertEquals("Version 2", text(c.lookup(query, "second-net:fixture-b")))
+            val cached = c.lookup(query, "net:fixture-a") as SharedReadResult.Hit
+            assertTrue(cached.cached); assertEquals("Version 1", text(cached))
+            assertEquals(listOf(wire.first(), wire.first()), wire)
+            assertFalse(wire.any { it.contains("fixture-a") || it.contains("fixture-b") })
+        } finally { s.stop(0) }
+    }
+
+    @Test fun disabledEpochCancelsCallAndLaterOldResponseCannotReplaceNewOne() = runBlocking {
+        checkReverseOrder(revoke = true)
+    }
+
+    @Test fun sameMediaNewAttemptWinsWithoutRequiringOptOut() = runBlocking {
+        checkReverseOrder(revoke = false)
+    }
+
+    private suspend fun checkReverseOrder(revoke: Boolean) = coroutineScope {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val finishedOld = CountDownLatch(1)
+        val cancelled = CountDownLatch(1); val order = AtomicInteger()
+        val threads = Executors.newFixedThreadPool(2)
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply { executor = threads }
+        s.createContext("/") { ex ->
+            val isOld = order.incrementAndGet() == 1
+            try {
+                if (isOld) { entered.countDown(); release.await(5, TimeUnit.SECONDS) }
+                val b = body.replace("Example", if (isOld) "Old" else "New").toByteArray()
+                ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) }
+            } catch (_: java.io.IOException) {
+                // The already-cancelled socket may have closed before the fake sends the old response.
+            } finally { ex.close(); if (isOld) finishedOld.countDown() }
+        }
+        s.start()
+        try {
+            val c = DesktopSharedLyrics("http://127.0.0.1:${s.address.port}/".toHttpUrl(), OkHttpClient.Builder()
+                .callTimeout(4, TimeUnit.SECONDS).eventListener(object : EventListener() {
+                    override fun canceled(call: Call) { cancelled.countDown() }
+                }).build())
+            val fixtureIdentity = "catalog:fixture"
+            val oldEpoch = c.generation.value
+            val old = async(Dispatchers.IO) { c.lookup(query, fixtureIdentity, oldEpoch) }
+            suspend fun await(latch: CountDownLatch) = withContext(Dispatchers.IO) { latch.await(2, TimeUnit.SECONDS) }
+            assertTrue(await(entered))
+            if (revoke) {
+                c.clear()
+                assertTrue(await(cancelled)) // before the old server is unblocked or a new lookup exists
+                assertSame(SharedReadResult.Unavailable, c.lookup(query, fixtureIdentity, oldEpoch))
+                assertEquals(1, order.get()) // stale epoch never reaches loopback, even after reacquisition
+            }
+            val fresh = c.lookup(query, fixtureIdentity) as SharedReadResult.Hit
+            assertTrue(await(cancelled))
+            assertEquals("New", fresh.document.lines.single().text)
+            assertEquals(1L, finishedOld.count) // a new result was delivered before the old server replied
+            release.countDown()
+            assertTrue(await(finishedOld))
+            assertSame(SharedReadResult.Unavailable, withTimeout(2_000L) { old.await() })
+            val cached = c.lookup(query, fixtureIdentity) as SharedReadResult.Hit
+            assertTrue(cached.cached)
+            assertEquals("New", cached.document.lines.single().text)
+            assertEquals(2, order.get())
+        } finally { release.countDown(); s.stop(0); threads.shutdownNow() }
     }
 
     @Test fun visibleUpgradePreservesTranslationsAndDoesNotOverrideManualOrAuthored() {
