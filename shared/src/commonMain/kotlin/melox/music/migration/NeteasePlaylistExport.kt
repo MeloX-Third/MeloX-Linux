@@ -69,6 +69,32 @@ data class ExportReceipt(val operation: String, val phase: ExportPhase, val list
     val unresolved get() = phase != ExportPhase.Done
 }
 
+sealed interface ExportBatchInput {
+    val name: String
+    val key: String
+    val source: String
+    data class Local(val list: LocalPlaylist) : ExportBatchInput {
+        override val name get() = list.name
+        override val key get() = "local:"+list.id
+        override val source get() = "本地"
+    }
+    data class Jellyfin(val pick: JellyfinExportChoice) : ExportBatchInput {
+        override val name get() = pick.list.title
+        override val key get() = "jellyfin:"+pick.list.id.value
+        override val source get() = "Jellyfin"
+    }
+}
+data class ExportBatchItem(val source: String, val name: String, val preview: ExportPreview?)
+data class ExportBatchPreview(val operation: String, val identity: String, val items: List<ExportBatchItem>) {
+    val ready = items.count { it.preview?.uniqueSongIds?.isNotEmpty() == true }
+}
+enum class ExportBatchState { NotStarted, NotMatched, PreviewFailed, Writing, Stopped, Unknown, Done }
+data class ExportBatchLine(
+    val source: String, val name: String, val operation: String?, val state: ExportBatchState,
+    val confirmed: Int, val total: Int, val listId: Long? = null,
+)
+data class ExportBatchReceipt(val operation: String, val lines: List<ExportBatchLine>)
+
 /** Write-ahead receipt: never replay an uncertain write, not even after a restart. No auth or track metadata stored. */
 class NeteasePlaylistExport(
     private val remote: PrivatePlaylistDestination = NeteasePrivateDestination(),
@@ -84,13 +110,41 @@ class NeteasePlaylistExport(
         ExportReceipt(j.getString("op"),ExportPhase.valueOf(j.getString("phase")),j.optLong("list",0L).takeIf { it>0 },
             j.getInt("confirmed"),j.getInt("total"))
     }
-    private fun remember(r: ExportReceipt) = synchronized(lock) {
+    fun lastBatchReceipt(): ExportBatchReceipt? = synchronized(lock) {
+        val raw=prefs.getString("lastBatch",null) ?: return@synchronized null
+        val j=JSONObject(raw); val rows=j.getJSONArray("rows")
+        ExportBatchReceipt(j.getString("batch"),List(rows.length()){ i ->
+            val row=rows.getJSONObject(i)
+            ExportBatchLine(row.getString("source"),row.getString("name"),row.optString("op").takeIf(String::isNotEmpty),
+                ExportBatchState.valueOf(row.getString("state")),row.getInt("confirmed"),row.getInt("total"),
+                row.optLong("list").takeIf{it>0})
+        })
+    }
+    private fun ExportBatchReceipt.encode() = JSONObject().put("batch",operation).put("rows",org.json.JSONArray().apply {
+        lines.forEach { row -> put(JSONObject().put("source",row.source).put("name",row.name)
+            .put("op",row.operation.orEmpty()).put("state",row.state.name).put("confirmed",row.confirmed)
+            .put("total",row.total).put("list",row.listId ?: 0L)) }
+    }).toString()
+    private fun remember(r: ExportReceipt,batch: String? = null) = synchronized(lock) {
         val receipt = JSONObject().put("op",r.operation).put("phase",r.phase.name).put("list",r.listId ?: 0L)
             .put("confirmed",r.confirmed).put("total",r.total).toString()
-        prefs.putValues(mapOf("last" to receipt, "seen:"+r.operation to "1")); r
+        val changes=mutableMapOf("last" to receipt,"seen:"+r.operation to "1")
+        if(batch != null) {
+            val group=checkNotNull(lastBatchReceipt());check(group.operation==batch)
+            val phase=when(r.phase) {
+                ExportPhase.Creating,ExportPhase.Adding -> ExportBatchState.Writing
+                ExportPhase.Stopped -> ExportBatchState.Stopped
+                ExportPhase.Unknown -> ExportBatchState.Unknown
+                ExportPhase.Done -> ExportBatchState.Done
+            }
+            changes["lastBatch"]=group.copy(lines=group.lines.map { row ->
+                if(row.operation==r.operation) row.copy(state=phase,confirmed=r.confirmed,listId=r.listId) else row
+            }).encode()
+        }
+        prefs.putValues(changes); r
     }
     fun acknowledge(receipt: ExportReceipt) = synchronized(lock) {
-        check(receipt.operation !in active && lastReceipt()==receipt)
+        check(active.isEmpty() && lastReceipt()==receipt)
         // Retain the operation ID even after acknowledgment: replaying this old preview remains impossible.
         prefs.putString("ack",receipt.operation)
     }
@@ -132,35 +186,104 @@ class NeteasePlaylistExport(
         return ExportPreview(id,LocalTransferPlan(UUID.randomUUID().toString(),name,entries),binding)
     }
 
-    suspend fun submit(p: ExportPreview, stop: AtomicBoolean): ExportReceipt = withContext(Dispatchers.IO) {
-        ensureActive()
-        val ids=p.uniqueSongIds
-        require(ids.isNotEmpty())
+    suspend fun previewBatch(choices: List<ExportBatchInput>): ExportBatchPreview = withContext(Dispatchers.IO) {
+        require(choices.size in 1..20 && choices.map {it.key}.distinct().size==choices.size)
+        val account=remote.identity()
+        val rows=choices.map { choice ->
+            ensureActive()
+            check(remote.identity()==account) { "网易云账号已变更" }
+            val plan=try {
+                when(choice) {
+                    is ExportBatchInput.Local -> preview(choice.list)
+                    is ExportBatchInput.Jellyfin -> preview(choice.pick)
+                }
+            } catch(e: CancellationException) { throw e }
+              catch(_: Exception) { null }
+            check(remote.identity()==account && (plan==null || plan.identity==account)) { "网易云账号已变更" }
+            ExportBatchItem(choice.source,choice.name,plan)
+        }
+        ExportBatchPreview(UUID.randomUUID().toString(),account,rows)
+    }
+
+    private fun ensureAccount(p: ExportPreview) {
         check(remote.identity()==p.identity); p.sourceBinding?.let(jellyfin::verify)
-        var r=ExportReceipt(p.plan.operationId,ExportPhase.Creating,null,0,ids.size)
+    }
+    private fun checkAvailable() {
+        val previous=lastReceipt()
+        check(previous==null || !needsReview(previous)) { "请先核对上次提交" }
+        check(active.isEmpty()) { "已有迁移正在提交" }
+    }
+
+    suspend fun submit(p: ExportPreview, stop: AtomicBoolean): ExportReceipt = withContext(Dispatchers.IO) {
+        ensureActive(); require(p.uniqueSongIds.isNotEmpty()); ensureAccount(p)
+        val op=p.plan.operationId
         synchronized(lock) {
-            val previous=lastReceipt()
-            check(!prefs.contains("seen:"+r.operation) && (previous == null || !needsReview(previous))) { "请先核对上次提交，不能重放同一预览" }
-            check(active.isEmpty()) { "已有迁移正在提交" }
-            remember(r); active.add(r.operation)
+            checkAvailable()
+            check(!prefs.contains("seen:"+op)) { "不能重放同一预览" }
+            active.add(op)
+        }
+        try { write(p,stop,null) } finally { synchronized(lock) { active.remove(op) } }
+    }
+
+    /** Reserve every eligible child before the first remote call; old batches and their children never resume. */
+    suspend fun submitBatch(
+        batch: ExportBatchPreview, stop: AtomicBoolean, onProgress: suspend (ExportBatchReceipt) -> Unit = {},
+    ): ExportBatchReceipt = withContext(Dispatchers.IO) {
+        ensureActive()
+        val inputs=batch.items.mapNotNull { it.preview?.takeIf { t -> t.uniqueSongIds.isNotEmpty() } }
+        val ids=inputs.map {it.plan.operationId}
+        require(ids.isNotEmpty() && ids.distinct().size==ids.size && batch.operation !in ids)
+        check(remote.identity()==batch.identity && inputs.all { it.identity==batch.identity })
+        inputs.forEach(::ensureAccount)
+        val initial=ExportBatchReceipt(batch.operation,batch.items.map {
+            val p=it.preview
+            val phase=when {
+                p==null -> ExportBatchState.PreviewFailed
+                p.uniqueSongIds.isEmpty() -> ExportBatchState.NotMatched
+                else -> ExportBatchState.NotStarted
+            }
+            ExportBatchLine(it.source,it.name,p?.plan?.operationId,phase,0,p?.uniqueSongIds?.size ?: 0)
+        })
+        synchronized(lock) {
+            checkAvailable()
+            val seen=(ids+batch.operation).map {"seen:"+it}
+            check(seen.none(prefs::contains)) { "不能重放同一批次或其中的旧预览" }
+            prefs.putValues(seen.associateWith {"1"} + ("lastBatch" to initial.encode()))
+            active.add(batch.operation)
         }
         try {
-            if (stop.get()) return@withContext remember(r.copy(phase=ExportPhase.Stopped))
-            r=remember(r.copy(listId=remote.createPrivate(p.plan.name,p.identity).also { check(it>0) },phase=ExportPhase.Adding))
-            for (song in ids) {
+            onProgress(initial)
+            for (p in inputs) {
                 ensureActive()
-                if (stop.get() || remote.identity()!=p.identity) return@withContext remember(r.copy(phase=ExportPhase.Stopped))
-                if (p.sourceBinding != null && runCatching { jellyfin.verify(p.sourceBinding) }.isFailure)
-                    return@withContext remember(r.copy(phase=ExportPhase.Stopped))
-                remote.appendOnce(requireNotNull(r.listId),song,p.identity)
-                r=remember(r.copy(confirmed=r.confirmed+1))
+                if(stop.get() || runCatching { ensureAccount(p) }.isFailure) break
+                val r=write(p,stop,batch.operation)
+                onProgress(checkNotNull(lastBatchReceipt()))
+                if(r.phase!=ExportPhase.Done) break
             }
-            remember(r.copy(phase=ExportPhase.Done))
+            checkNotNull(lastBatchReceipt())
+        } finally { synchronized(lock) { active.remove(batch.operation) } }
+    }
+
+    private suspend fun write(p: ExportPreview, stop: AtomicBoolean, batch:String?): ExportReceipt {
+        val ids=p.uniqueSongIds
+        // Failure to persist before a request is fatal. There is no write or retry without a receipt.
+        var r=remember(ExportReceipt(p.plan.operationId,ExportPhase.Creating,null,0,ids.size),batch)
+        try {
+            if(stop.get()) return remember(r.copy(phase=ExportPhase.Stopped),batch)
+            currentCoroutineContext().ensureActive(); ensureAccount(p)
+            r=remember(r.copy(listId=remote.createPrivate(p.plan.name,p.identity).also { check(it>0) },phase=ExportPhase.Adding),batch)
+            for (song in ids) {
+                currentCoroutineContext().ensureActive()
+                if (stop.get() || runCatching { ensureAccount(p) }.isFailure)
+                    return remember(r.copy(phase=ExportPhase.Stopped),batch)
+                remote.appendOnce(requireNotNull(r.listId),song,p.identity)
+                r=remember(r.copy(confirmed=r.confirmed+1),batch)
+            }
+            return remember(r.copy(phase=ExportPhase.Done),batch)
         } catch(e: CancellationException) {
-            remember(r.copy(phase=ExportPhase.Unknown)); throw e
+            remember(r.copy(phase=ExportPhase.Unknown),batch); throw e
         } catch (_: Exception) {
-            // May have succeeded despite a missing acknowledgement; do not retry or delete the destination.
-            remember(r.copy(phase=ExportPhase.Unknown))
-        } finally { synchronized(lock) { active.remove(r.operation) } }
+            return remember(r.copy(phase=ExportPhase.Unknown),batch)
+        }
     }
 }

@@ -54,6 +54,7 @@ class JellyfinMigrationFixture(val size:Int=51) {
         override suspend fun createPrivate(name:String,identity:String):Long { require(name=="Fixture Jellyfin" && identity=="target-fixture");creates++;return 456 }
         override suspend fun appendOnce(playlist:Long,song:Long,identity:String) { require(playlist==456L && identity=="target-fixture");appended+=song; if(song==failAppend) throw java.io.IOException("synthetic missing ACK") }
     }
+    fun reader() = JellyfinExportSource({session},http)
     fun service() = NeteasePlaylistExport(destination,LocalMusicRepository(localPrefs),prefs,JellyfinExportSource({session},http))
     fun close() { prefs.clear();localPrefs.clear() }
 }
