@@ -124,9 +124,11 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
         .testTag(if (desktop) "desktop-provider-library:${source.name}" else "mobile-provider-library:${source.name}")
         .semantics { stateDescription = "$section;count=${if (section == "Songs") tracks.size else entries.size};more=$more" }) {
         val scroll = key(source, section) { rememberLazyListState() }
+        val localSongs = source == MusicSource.Local && section == "Songs"
         Column(Modifier.fillMaxSize()) {
         if (!desktop) {
             MeloXIosTopBar("音乐库", actions = {
+                if (localSongs) MeloXLocalDirectoryImportAction { reload++ }
                 if (section == "Playlists" && writer != null && loggedIn) TextButton(
                     { createError = null; creating = true }, Modifier.testTag("provider-library-create")) { Text("新建歌单") }
             })
@@ -143,6 +145,7 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
                         Text(title, fontWeight = FontWeight.Bold, fontSize = if (desktop) 32.sp else 28.sp)
                         Text(source.displayName, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
+                    if (localSongs) MeloXLocalDirectoryImportAction { reload++ }
                     if (section == "Playlists" && writer != null && loggedIn) TextButton({ createError = null; creating = true }, Modifier.testTag("provider-library-create")) { Text("新建歌单") }
                 }
             }

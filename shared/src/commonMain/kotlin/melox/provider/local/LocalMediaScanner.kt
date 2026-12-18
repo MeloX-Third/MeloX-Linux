@@ -11,12 +11,21 @@ class LocalMediaScanner(
 ) {
     private val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma")
 
+    /** Called only after the user accepts the picker in Local Library → Songs. */
+    suspend fun importSelectedDirectory(directory: File): List<LocalTrackRecord> =
+        importSelectedLocalDirectory(directory, repository, { it.extension.lowercase() in audioExtensions }, ::scanFile)
+
     suspend fun scanAll(): List<LocalTrackRecord> = withContext(Dispatchers.IO) {
-        val roots = repository.scanRoots().mapNotNull { root ->
+        val savedRoots = repository.scanRoots()
+        val roots = savedRoots.filterNot { it.persistedFlags and LOCAL_EXPLICIT_DIRECTORY != 0 }.mapNotNull { root ->
             File(root.uri.removePrefix("file://")).takeIf(File::isDirectory)
         } + listOf(defaultMusicDirectory())
-        val existing = repository.tracks().associateBy(LocalTrackRecord::fileKey)
-        val records = roots.flatMap { scanDirectory(it) }.distinctBy(LocalTrackRecord::fileKey).map { scanned ->
+        val importedRootUris = savedRoots.filter { it.persistedFlags and LOCAL_EXPLICIT_DIRECTORY != 0 }
+            .mapTo(hashSetOf()) { File(it.uri).toPath().toUri().toString() }
+        val previous = repository.tracks()
+        val imported = previous.filter { it.sourceRootUri in importedRootUris }
+        val existing = previous.associateBy(LocalTrackRecord::fileKey)
+        val records = (imported + roots.flatMap { scanDirectory(it) }).distinctBy(LocalTrackRecord::fileKey).map { scanned ->
             existing[scanned.fileKey]?.let { old -> scanned.copy(
                 isFavorite = old.isFavorite, artworkUri = scanned.artworkUri ?: old.artworkUri,
                 recognizedNeteaseId = old.recognizedNeteaseId, recognizedTitle = old.recognizedTitle,
@@ -26,7 +35,8 @@ class LocalMediaScanner(
                 durationMs = old.durationMs.takeIf { it > 0L && old.lastModifiedMs == scanned.lastModifiedMs } ?: scanned.durationMs,
             ) } ?: scanned
         }.map { record ->
-            if (record.durationMs > 0L) record else record.copy(durationMs = probeDurationMs(record))
+            if (record.durationMs > 0L || record.sourceRootUri in importedRootUris) record
+            else record.copy(durationMs = probeDurationMs(record))
         }
         repository.replaceTracks(records)
         records
