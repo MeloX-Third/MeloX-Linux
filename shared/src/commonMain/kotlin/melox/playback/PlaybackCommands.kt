@@ -577,7 +577,7 @@ class MeloXDesktopPlayer internal constructor(
             val startAt = pendingSeekMs
             startPlayback(DesktopPlaybackStart(resolved, track, startAt, song.durationMs, playWhenReady,
                 onEnded = { onNaturalEnd(token, eventEntryId(entry), actionRevision) },
-                onFailure = { onAudioFailure(token, eventEntryId(entry), it) }))
+                onFailure = { onAudioFailure(token, eventEntryId(entry), actionRevision, it) }))
             pendingSeekMs = 0L
             currentPosition = startAt
             if (MeloXPlaybackModeRuntime.smartQueueEnabled) analyzeSmartCandidates(entry, resolved)
@@ -741,6 +741,7 @@ class MeloXDesktopPlayer internal constructor(
 
     fun play() {
         if (melox.lan.MeloXLanRuntime.forwardGuestControl("play")) return
+        if (!playWhenReady) actionRevision += 1
         playWhenReady = true
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Play)
         if (deferredRestore) {
@@ -975,10 +976,17 @@ class MeloXDesktopPlayer internal constructor(
         token == generation && PlaybackCommands.playerController() == this &&
             items.getOrNull(currentMediaItemIndex)?.entryId == entryId
 
-    /** The pinned service skips media errors, preferring downloaded entries offline. */
-    private fun onAudioFailure(token: Int, entryId: String, failure: AudioPlaybackFailure) {
+    /** Only the current, still-requested playback may advance or retry after a decoder failure. */
+    private fun onAudioFailure(token: Int, entryId: String, action: Int, failure: AudioPlaybackFailure) {
         scope.launch {
-            if (!ownsEvent(token, entryId)) return@launch
+            if (!ownsEvent(token, entryId) || action != actionRevision) return@launch
+            if (!playWhenReady) {
+                // Report the stopped decoder so explicit Play can reopen the same occurrence
+                // at the paused position. Never run automatic recovery while the user is paused.
+                AudioPlayer.reportFailure(failure)
+                persistSnapshot(sampleClock = false)
+                return@launch
+            }
             logError("MeloXPlayback", "decoder failed (${failure.kind}): ${melox.diagnostics.MeloXProcessLogs.describe(failure)}")
             currentPosition = AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
             if (failure.kind == AudioFailureKind.Content) {
@@ -990,7 +998,6 @@ class MeloXDesktopPlayer internal constructor(
                     else -> null
                 }
                 if (next != null && items[next].entryId !in failedEntries) {
-                    playWhenReady = true
                     selectIndex(next, automatic = true)
                     return@launch
                 }

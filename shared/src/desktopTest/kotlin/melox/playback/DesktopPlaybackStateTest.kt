@@ -370,33 +370,94 @@ class DesktopPlaybackStateTest {
         assertEquals(0L, starts.last().positionMs)
     }
 
-    @Test fun tailRecoveryRepreparesPausedPositionOnceAndExplicitPlayCanRetryAgain() = runTest {
+    @Test fun pausedDecoderFailureDoesNotReprepareUntilExplicitPlayAndRetainsSeek() = runTest {
         val starts = mutableListOf<DesktopPlaybackStart>()
         val errors = mutableListOf<Throwable>()
         val player = player({ DesktopPlaybackRequest("resolved") }, starts)
         player.onFailure = { errors += it }
         PlaybackCommands.adoptController(player)
-        player.setMediaItems(listOf(song(1)), 0, 0)
+        // Two occurrences of one track: resuming must retain the exact selected entry.
+        player.setMediaItems(listOf(song(1), song(1), song(2)), 1, 0)
+        val selectedOccurrence = player.entries()[1].entryId
         player.prepare()
+        player.play()
         runCurrent()
         player.seekTo(39_000)
         player.pause()
-        starts.single().onFailure(mediaFailure())
-        runCurrent()
-        assertEquals(39_000L, starts.last().positionMs)
-        assertFalse(starts.last().playWhenReady)
+        repeat(2) { starts.single().onFailure(mediaFailure()); runCurrent() }
+        assertEquals(1, starts.size)
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(selectedOccurrence, player.entries()[1].entryId)
+        assertEquals(39_000L, player.currentPosition)
+        assertFalse(player.playWhenReady)
+        assertTrue(AudioPlayer.state.value.isPaused)
+        assertFalse(AudioPlayer.state.value.isLoading)
         assertTrue(errors.isEmpty())
-        starts.last().onFailure(mediaFailure())
-        runCurrent()
-        assertEquals(2, starts.size)
-        assertEquals(1, errors.size)
-        assertFalse(AudioPlayer.state.value.isFinished)
         assertEquals("decoder failure", AudioPlayer.state.value.error)
         player.play()
         runCurrent()
-        assertEquals(3, starts.size)
+        assertEquals(2, starts.size)
+        assertEquals(1, player.currentMediaItemIndex)
         assertEquals(39_000L, starts.last().positionMs)
         assertTrue(starts.last().playWhenReady)
+    }
+
+    @Test fun pauseBeforeQueuedFailurePreventsAutomaticNextAndProtectsProgress() = runTest {
+        val starts = mutableListOf<DesktopPlaybackStart>()
+        val player = player({ DesktopPlaybackRequest("resolved") }, starts)
+        PlaybackCommands.adoptController(player)
+        player.setMediaItems(listOf(song(1), song(2)), 0, 27_000)
+        player.prepare()
+        player.play()
+        runCurrent()
+        starts.single().onFailure(mediaFailure())
+        player.pause()
+        runCurrent()
+        assertEquals(0, player.currentMediaItemIndex)
+        assertEquals(27_000L, player.currentPosition)
+        assertEquals(1, starts.size)
+        assertFalse(player.playWhenReady)
+        assertTrue(AudioPlayer.state.value.isPaused)
+        assertNull(AudioPlayer.state.value.error)
+    }
+
+    @Test fun seekBeforeQueuedFailureDropsOldActionButNewFailureCanRecover() = runTest {
+        val starts = mutableListOf<DesktopPlaybackStart>()
+        val player = player({ DesktopPlaybackRequest("resolved") }, starts)
+        PlaybackCommands.adoptController(player)
+        player.setMediaItems(listOf(song(1), song(2)), 0, 0)
+        player.prepare()
+        player.play()
+        runCurrent()
+        starts.single().onFailure(mediaFailure())
+        player.seekTo(44_000)
+        runCurrent()
+        assertEquals(0, player.currentMediaItemIndex)
+        assertEquals(44_000L, player.currentPosition)
+        assertEquals(1, starts.size)
+        assertTrue(player.playWhenReady)
+        starts.single().onFailure(mediaFailure())
+        runCurrent()
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(listOf("1", "2"), starts.map { it.track.id.value })
+    }
+
+    @Test fun pausedEpochFailureCannotSkipAfterImmediateResume() = runTest {
+        val starts = mutableListOf<DesktopPlaybackStart>()
+        val player = player({ DesktopPlaybackRequest("resolved") }, starts)
+        PlaybackCommands.adoptController(player)
+        player.setMediaItems(listOf(song(1), song(2)), 0, 0)
+        player.prepare()
+        player.play()
+        runCurrent()
+        player.pause()
+        starts.single().onFailure(mediaFailure())
+        player.play()
+        runCurrent()
+        assertEquals(0, player.currentMediaItemIndex)
+        assertEquals(1, starts.size)
+        assertTrue(player.playWhenReady)
+        assertNull(AudioPlayer.state.value.error)
     }
 
     @Test fun missingOutputDoesNotConsumeTheWholeQueue() = runTest {

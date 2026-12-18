@@ -94,7 +94,8 @@ object AudioPlayer {
 
     fun reportFailure(error: Throwable): Unit = synchronized(playbackLock) {
         ready.set(false)
-        _state.value = _state.value.copy(isLoading = false, isPlaying = false, isPaused = false,
+        // A late failure must not erase the visible pause intent. Error still enables an explicit retry.
+        _state.value = _state.value.copy(isLoading = false, isPlaying = false,
             isFinished = false,
             errorKind = (error as? AudioPlaybackFailure)?.kind,
             error = error.message?.takeIf { it.isNotBlank() } ?: "播放失败")
