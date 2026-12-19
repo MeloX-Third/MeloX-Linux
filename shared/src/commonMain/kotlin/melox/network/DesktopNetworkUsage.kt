@@ -50,10 +50,14 @@ object DesktopNetworkUsage {
         }
     }
 
-    fun record(category: DesktopTrafficCategory, bytes: Long) {
-        if (!category.measured || bytes <= 0) return
-        try { ledger.record(category, bytes) }
-        catch (_: Exception) { /* Counting must not break a successful media read. */ }
+    /** Capture the current accounting period before an owned request starts. */
+    internal fun begin(category: DesktopTrafficCategory): (Long) -> Unit {
+        if (!category.measured) return {}
+        val owned = try { ledger.begin(category) } catch (_: Exception) { return {} }
+        return { bytes ->
+            try { owned(bytes) }
+            catch (_: Exception) { /* Counting must not break a successful media read. */ }
+        }
     }
     fun snapshot(): DesktopTrafficSnapshot = ledger.snapshot()
     fun reset(): DesktopTrafficSnapshot = ledger.reset()
@@ -70,6 +74,7 @@ internal class DesktopTrafficLedger(
     private val daily = mutableMapOf<LocalDate, MutableMap<DesktopTrafficCategory, Long>>()
     private var dirty = false
     private var queued = false
+    private var period = Any()
 
     init {
         val previous = try { read()?.let(::JSONObject) } catch (_: Exception) { null }
@@ -84,6 +89,18 @@ internal class DesktopTrafficLedger(
                 }
             }
         }
+    }
+
+    @Synchronized
+    fun begin(category: DesktopTrafficCategory): (Long) -> Unit {
+        if (!category.measured) return {}
+        val openedIn = period
+        return { bytes -> recordIfCurrent(openedIn, category, bytes) }
+    }
+
+    @Synchronized
+    private fun recordIfCurrent(openedIn: Any, category: DesktopTrafficCategory, bytes: Long) {
+        if (openedIn === period) record(category, bytes)
     }
 
     @Synchronized
@@ -123,6 +140,7 @@ internal class DesktopTrafficLedger(
     @Synchronized
     fun reset(): DesktopTrafficSnapshot {
         write(null)
+        period = Any() // Ignore bytes from pre-clear requests even if headers or bodies arrive later.
         lifetime.clear()
         daily.clear()
         dirty = false
@@ -147,21 +165,22 @@ fun Request.Builder.trafficCategory(category: DesktopTrafficCategory): Request.B
     tag(DesktopTrafficCategory::class.java, category)
 
 internal class DesktopTrafficInterceptor(
-    private val record: (DesktopTrafficCategory, Long) -> Unit = DesktopNetworkUsage::record,
+    private val begin: (DesktopTrafficCategory) -> (Long) -> Unit = DesktopNetworkUsage::begin,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        val category = request.tag(DesktopTrafficCategory::class.java) ?: categoryFromPath(request.url.encodedPath)
+        val record = begin(category)
         val response = chain.proceed(request)
         val network = response.networkResponse ?: return response
         if (network.code == 304) return response // HTTP cache revalidation can still deliver a cached body.
-        val category = request.tag(DesktopTrafficCategory::class.java) ?: categoryFromPath(request.url.encodedPath)
         val delegate = response.body
         val body = object : ResponseBody() {
             override fun contentType() = delegate.contentType()
             override fun contentLength() = delegate.contentLength()
             private val counted = object : ForwardingSource(delegate.source()) {
                 override fun read(sink: Buffer, byteCount: Long): Long =
-                    super.read(sink, byteCount).also { if (it > 0) record(category, it) }
+                    super.read(sink, byteCount).also { if (it > 0) record(it) }
             }.buffer()
             override fun source() = counted
         }
@@ -182,15 +201,15 @@ internal fun categoryFromPath(encodedPath: String): DesktopTrafficCategory {
 
 /** The desktop artwork decoder reads these real HTTP streams outside the shared OkHttp client. */
 fun URLConnection.openCountedArtwork(): InputStream =
-    openCountedArtwork(DesktopNetworkUsage::record)
+    openCountedArtwork(DesktopNetworkUsage::begin)
 
-internal fun URLConnection.openCountedArtwork(record: (DesktopTrafficCategory, Long) -> Unit): InputStream {
-    val input = getInputStream()
+internal fun URLConnection.openCountedArtwork(begin: (DesktopTrafficCategory) -> (Long) -> Unit): InputStream {
     // URLConnection does not identify cache hits. Exclude uncertain responses if Java ResponseCache is installed.
-    if (this !is HttpURLConnection || (useCaches && ResponseCache.getDefault() != null)) return input
-    return object : FilterInputStream(input) {
-        override fun read(): Int = `in`.read().also { if (it >= 0) record(DesktopTrafficCategory.Artwork, 1) }
+    if (this !is HttpURLConnection || (useCaches && ResponseCache.getDefault() != null)) return getInputStream()
+    val record = begin(DesktopTrafficCategory.Artwork)
+    return object : FilterInputStream(getInputStream()) {
+        override fun read(): Int = `in`.read().also { if (it >= 0) record(1L) }
         override fun read(b: ByteArray, off: Int, len: Int): Int =
-            `in`.read(b, off, len).also { if (it > 0) record(DesktopTrafficCategory.Artwork, it.toLong()) }
+            `in`.read(b, off, len).also { if (it > 0) record(it.toLong()) }
     }
 }

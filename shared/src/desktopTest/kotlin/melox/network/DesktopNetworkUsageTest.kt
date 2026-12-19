@@ -1,10 +1,16 @@
 package melox.network
 
 import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Files
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -67,7 +73,7 @@ class DesktopNetworkUsageTest {
         val ledger = DesktopTrafficLedger({ raw }, { raw = it })
         val cachePath = Files.createTempDirectory("melox-traffic-cache-test").toFile()
         val client = OkHttpClient.Builder().cache(Cache(cachePath, 1024L * 1024))
-            .addInterceptor(DesktopTrafficInterceptor(ledger::record)).build()
+            .addInterceptor(DesktopTrafficInterceptor(ledger::begin)).build()
         try {
             fun get(path: String, category: DesktopTrafficCategory? = null) {
                 val req = Request.Builder().url(fixture.url + path).apply { category?.let(::trafficCategory) }.build()
@@ -102,10 +108,10 @@ class DesktopNetworkUsageTest {
         val ledger = DesktopTrafficLedger({ null }, {})
         try {
             URI(fixture.url + "/picture").toURL().openConnection().apply { useCaches = false }
-                .openCountedArtwork(ledger::record).use { stream ->
+                .openCountedArtwork(ledger::begin).use { stream ->
                     assertEquals(Fixture.Size, stream.readBytes().size)
                 }
-            local.toURI().toURL().openConnection().openCountedArtwork(ledger::record).use {
+            local.toURI().toURL().openConnection().openCountedArtwork(ledger::begin).use {
                 assertEquals(Fixture.Size, it.readBytes().size)
             }
             assertEquals(Fixture.Size.toLong(), ledger.snapshot().total[DesktopTrafficCategory.Artwork])
@@ -113,6 +119,118 @@ class DesktopNetworkUsageTest {
             fixture.close()
             local.delete()
         }
+    }
+
+    @Test fun clearRevokesOldRecordersAndFailedClearDoesNot() {
+        var saved: String? = null
+        var refuseWrite = false
+        val jobs = ArrayDeque<() -> Unit>()
+        val ledger = DesktopTrafficLedger({ saved }, {
+            if (refuseWrite) throw IOException("synthetic disk denial")
+            saved = it
+        }, schedule = { jobs += it })
+        val old = ledger.begin(DesktopTrafficCategory.Download)
+        old(3)
+        refuseWrite = true
+        assertTrue(runCatching { ledger.reset() }.isFailure)
+        old(2)
+        assertEquals(5L, ledger.snapshot().totalSum)
+
+        refuseWrite = false
+        ledger.reset()
+        old(100)
+        assertEquals(0L, ledger.snapshot().totalSum)
+        jobs.removeFirst().invoke()
+        assertNull(saved)
+
+        ledger.begin(DesktopTrafficCategory.Download)(11)
+        ledger.begin(DesktopTrafficCategory.Playback)(999)
+        ledger.begin(DesktopTrafficCategory.Prefetch)(999)
+        jobs.removeFirst().invoke()
+        assertEquals(11L, DesktopTrafficLedger({ saved }, {}).snapshot().totalSum)
+    }
+
+    @Test fun aCallStartedBeforeClearAndAnAlreadyOpenBodyCannotCountLaterBytes() {
+        var saved: String? = null
+        val oldHeadersStarted = CountDownLatch(1)
+        val allowOldHeaders = CountDownLatch(1)
+        val workers = Executors.newCachedThreadPool()
+        val caller = Executors.newSingleThreadExecutor()
+        val local = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        local.executor = workers
+        val payload = ByteArray(32_768) { 3 }
+        local.createContext("/") { request ->
+            request.use {
+                if (request.requestURI.path == "/late") {
+                    oldHeadersStarted.countDown()
+                    check(allowOldHeaders.await(5, TimeUnit.SECONDS))
+                }
+                request.responseHeaders.add("Cache-Control", "no-store")
+                request.sendResponseHeaders(200, payload.size.toLong())
+                request.responseBody.write(payload)
+            }
+        }
+        val ledger = DesktopTrafficLedger({ saved }, { saved = it })
+        val client = OkHttpClient.Builder().addInterceptor(DesktopTrafficInterceptor(ledger::begin))
+            .callTimeout(8, TimeUnit.SECONDS).build()
+        local.start()
+        val base = "http://127.0.0.1:${local.address.port}"
+        fun request(path: String) = Request.Builder().url(base + path).trafficCategory(DesktopTrafficCategory.Download).build()
+        try {
+            val delayed = caller.submit<Int> { client.newCall(request("/late")).execute().use { it.body.bytes().size } }
+            assertTrue(oldHeadersStarted.await(5, TimeUnit.SECONDS))
+            client.newCall(request("/chunked")).execute().use { open ->
+                assertEquals(3.toByte(), open.body.source().readByte())
+                assertTrue(ledger.snapshot().totalSum in 1L until payload.size.toLong())
+                ledger.reset()
+                allowOldHeaders.countDown()
+                assertEquals(payload.size, delayed.get(5, TimeUnit.SECONDS).toInt())
+                assertEquals(payload.size - 1, open.body.source().readByteArray().size)
+                assertEquals(0L, ledger.snapshot().totalSum)
+            }
+            // A new explicit retry begins in the new period. Only actually read data is counted.
+            repeat(2) {
+                client.newCall(request("/late")).execute().use {
+                    assertEquals(payload.size, it.body.bytes().size)
+                }
+            }
+            ledger.flush()
+            assertEquals(2L * payload.size, DesktopTrafficLedger({ saved }, {}).snapshot().todaySum)
+        } finally {
+            allowOldHeaders.countDown()
+            local.stop(0)
+            client.connectionPool.evictAll()
+            workers.shutdownNow()
+            caller.shutdownNow()
+        }
+    }
+
+    @Test fun artworkBindsBeforeGetInputStreamReturnsAndDoesNotCountOldBuffer() {
+        val ledger = DesktopTrafficLedger({ null }, {})
+        fun artwork(onOpen: () -> Unit): HttpURLConnection =
+            object : HttpURLConnection(URI("http://127.0.0.1/fixture.png").toURL()) {
+                override fun connect() = Unit
+                override fun usingProxy() = false
+                override fun disconnect() = Unit
+                override fun getInputStream(): ByteArrayInputStream {
+                    onOpen()
+                    return ByteArrayInputStream(ByteArray(9) { 1 })
+                }
+            }.apply { useCaches = false }
+        artwork { ledger.reset() }.openCountedArtwork(ledger::begin).use {
+            assertEquals(9, it.readBytes().size)
+        }
+        assertEquals(0L, ledger.snapshot().totalSum)
+        artwork {}.openCountedArtwork(ledger::begin).use {
+            assertEquals(1, it.read())
+            ledger.reset()
+            assertEquals(8, it.readBytes().size)
+        }
+        assertEquals(0L, ledger.snapshot().totalSum)
+        artwork {}.openCountedArtwork(ledger::begin).use {
+            assertEquals(9, it.readBytes().size)
+        }
+        assertEquals(9L, ledger.snapshot().total[DesktopTrafficCategory.Artwork])
     }
 
     private class Fixture {
