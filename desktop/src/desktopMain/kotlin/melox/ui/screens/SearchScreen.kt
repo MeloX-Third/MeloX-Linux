@@ -1,6 +1,8 @@
 package melox.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
@@ -181,6 +183,12 @@ fun SearchScreen(
     var recommendations by remember(source) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var providerRecommendations by remember(source) { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
     var history by remember { mutableStateOf(searchHistory()) }
+    val pickHistory: (String) -> Unit = { picked ->
+        query = picked
+        skipSearchDebounce = true
+        searchTrigger += 1
+    }
+    val clearHistory = { clearSearchHistory(); history = emptyList() }
     var categoryLoading by remember(source, sessionRevision) { mutableStateOf(false) }
     var categoryError by remember(source, sessionRevision) { mutableStateOf<String?>(null) }
     var media by remember(source) { mutableStateOf<List<MeloXSearchMediaItem>>(emptyList()) }
@@ -272,12 +280,13 @@ fun SearchScreen(
         privateLibrary = libraryScope, unifiedSongs = unifiedEnabled && kind == MeloXSearchKind.Songs)
         ?.takeUnless { it == submittedSuggestionText }
     val currentSuggestion = rememberUpdatedState(wantedSuggestion)
+    val testSuggestions = LocalDesktopSearchSuggestions.current
     var searchSuggestions by remember(wantedSuggestion, source, sessionRevision) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(wantedSuggestion, source, sessionRevision) {
         val text = wantedSuggestion ?: return@LaunchedEffect
         delay(600)
         try {
-            val results = universal.searchSuggestions(text)
+            val results = testSuggestions?.invoke(text) ?: universal.searchSuggestions(text)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (currentSuggestion.value == text) searchSuggestions = results.distinct()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -521,8 +530,10 @@ fun SearchScreen(
                         submittedSuggestionText = picked.trim()
                         query = picked
                         skipSearchDebounce = true; searchTrigger += 1
+                        rememberSearchQuery(picked); history = searchHistory()
                     }
                 },
+                idleHistory = if (history.isEmpty()) null else ({ SearchHistoryList(history, { pickHistory(it); submittedSuggestionText = it }, clearHistory) }),
                 searchCopy = melox.search.desktopSearchCopy(source.storageValue, source.displayName,
                     !localDirect && unifiedEnabled && kind == MeloXSearchKind.Songs, !localDirect && libraryScope) { melox.ui.desktop.desktopString(it) },
                 sourcePicker = {
@@ -595,12 +606,8 @@ fun SearchScreen(
                     when {
                         query.isBlank() && history.isNotEmpty() -> SearchHistoryList(
                             values = history,
-                            onPick = { picked ->
-                                query = picked
-                                skipSearchDebounce = true
-                                searchTrigger += 1
-                            },
-                            onClear = { clearSearchHistory(); history = emptyList() },
+                            onPick = pickHistory,
+                            onClear = clearHistory,
                         )
                         query.isBlank() && source == MusicSource.Netease -> SearchDiscovery(
                             recommendations = recommendations,
@@ -881,14 +888,21 @@ private fun SearchCategoryCard(title: String, modifier: Modifier, onClick: () ->
 
 private fun searchPreferences() = melox.platform.getPreferences("melox_search_history")
 
+internal val LocalDesktopSearchSuggestions = androidx.compose.runtime.staticCompositionLocalOf<(suspend (String) -> List<String>)?> { null }
+
+private fun normalizedHistoryTerm(term: String) = term.trim().replace(Regex("\\s+"), " ")
+private fun historyIdentity(term: String) = normalizedHistoryTerm(term).lowercase(java.util.Locale.ROOT)
+internal fun normalizedDesktopHistory(terms: List<String>): List<String> =
+    terms.map(::normalizedHistoryTerm).filter { it.isNotBlank() }.distinctBy(::historyIdentity).take(12)
+
 private fun searchHistory(): List<String> =
-    searchPreferences().getString("history", "").orEmpty().split('\n').filter { it.isNotBlank() }
+    normalizedDesktopHistory(searchPreferences().getString("history", "").orEmpty().split('\n'))
 
 private fun rememberSearchQuery(value: String) {
     val keyword = value.trim()
     if (keyword.isBlank()) return
-    val next = listOf(keyword) + searchHistory().filterNot { it == keyword }
-    searchPreferences().putString("history", next.take(12).joinToString("\n"))
+    val next = normalizedDesktopHistory(listOf(keyword) + searchHistory())
+    searchPreferences().putString("history", next.joinToString("\n"))
 }
 
 private fun clearSearchHistory() {
@@ -901,10 +915,10 @@ private fun SearchHistoryList(
     onPick: (String) -> Unit,
     onClear: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxSize().testTag("search-history").then(Modifier.verticalScroll(rememberScrollState())).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("最近搜索", color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.SemiBold)
-            Text(pinnedString("search_clear"), modifier = Modifier.testTag("search-history-clear").clickable(onClick = onClear), color = SearchAccent, fontSize = 13.sp)
+            Text(pinnedString("desktop_search_history_title"), color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.SemiBold)
+            Text(pinnedString("desktop_search_history_clear"), modifier = Modifier.testTag("search-history-clear").clickable(onClick = onClear), color = SearchAccent, fontSize = 13.sp)
         }
         values.forEach { item ->
             Text(

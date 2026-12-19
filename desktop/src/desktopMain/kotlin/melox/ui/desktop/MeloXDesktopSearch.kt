@@ -70,6 +70,7 @@ internal fun MeloXDesktopSearchScaffold(
     onOpenProviderMedia: (melox.music.model.MusicResourceId) -> Unit = {},
     localSearchPager: (@Composable () -> Unit)? = null,
     sourcePicker: (@Composable () -> Unit)? = null,
+    idleHistory: (@Composable () -> Unit)? = null,
 ) {
     CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily,
         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)) {
@@ -103,6 +104,7 @@ internal fun MeloXDesktopSearchScaffold(
                     loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
+                    !searched && idleHistory != null -> idleHistory()
                     !searched -> DesktopSearchUnavailable(desktopString("ui.desktop.search.empty.title"),
                         desktopString(searchCopy.idleKey))
                     kind == MeloXSearchKind.Songs && (songs.isNotEmpty() || providerSongs.isNotEmpty()) -> {
