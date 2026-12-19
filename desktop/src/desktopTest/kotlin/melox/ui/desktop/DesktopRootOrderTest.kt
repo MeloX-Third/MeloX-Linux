@@ -45,23 +45,23 @@ class DesktopRootOrderTest {
             runtime.cloudMusicEnabled,runtime.cloudTabPlacement,runtime.libraryTabEnabled,runtime.homeTabEnabled,runtime.exploreTabEnabled)
         try {
             MeloXSettingsPreferences.setString("tab_order","Cloud,Downloads,Podcasts,Explore,Home,Library,Settings")
-            runtime.downloadsEnabled=true; runtime.downloadsTabPlacement=true
-            runtime.podcastsEnabled=true; runtime.podcastsTabPlacement=false
-            runtime.cloudMusicEnabled=true; runtime.cloudTabPlacement=true
-            runtime.libraryTabEnabled=true; runtime.homeTabEnabled=true; runtime.exploreTabEnabled=true
+            MeloXSettingsPreferences.setBoolean("feature_downloads",true); MeloXSettingsPreferences.setBoolean("placement_downloads_tab",true)
+            MeloXSettingsPreferences.setBoolean("feature_podcasts",true); MeloXSettingsPreferences.setBoolean("placement_podcasts_tab",false)
+            MeloXSettingsPreferences.setBoolean("feature_cloud_music",true); MeloXSettingsPreferences.setBoolean("placement_cloud_tab",true)
+            MeloXSettingsPreferences.setBoolean("tab_library",true); MeloXSettingsPreferences.setBoolean("tab_home",true); MeloXSettingsPreferences.setBoolean("tab_explore",true)
             fun roots(source:MusicSource)=desktopSidebarRootEntries(MeloXContentLayout.visibleTabs(source).map(AppTab::valueOf)).map{it.tab}
             assertEquals(listOf(AppTab.Cloud,AppTab.Downloads,AppTab.Explore,AppTab.Home,AppTab.Library),roots(MusicSource.Netease))
             assertEquals(listOf(AppTab.Downloads,AppTab.Library),roots(MusicSource.Local))
             assertEquals(listOf(AppTab.Library),roots(MusicSource.Bilibili))
             assertTrue(MeloXContentLayout.rootPageAvailable(MusicSource.Netease,"Podcasts"))
-            runtime.podcastsTabPlacement=true
+            MeloXSettingsPreferences.setBoolean("placement_podcasts_tab",true)
             assertEquals(AppTab.Podcasts,roots(MusicSource.Netease)[2])
         } finally {
             MeloXSettingsPreferences.setString("tab_order",previousOrder.joinToString(","))
-            runtime.downloadsEnabled=old[0];runtime.downloadsTabPlacement=old[1]
-            runtime.podcastsEnabled=old[2];runtime.podcastsTabPlacement=old[3]
-            runtime.cloudMusicEnabled=old[4];runtime.cloudTabPlacement=old[5]
-            runtime.libraryTabEnabled=old[6];runtime.homeTabEnabled=old[7];runtime.exploreTabEnabled=old[8]
+            MeloXSettingsPreferences.setBoolean("feature_downloads",old[0]);MeloXSettingsPreferences.setBoolean("placement_downloads_tab",old[1])
+            MeloXSettingsPreferences.setBoolean("feature_podcasts",old[2]);MeloXSettingsPreferences.setBoolean("placement_podcasts_tab",old[3])
+            MeloXSettingsPreferences.setBoolean("feature_cloud_music",old[4]);MeloXSettingsPreferences.setBoolean("placement_cloud_tab",old[5])
+            MeloXSettingsPreferences.setBoolean("tab_library",old[6]);MeloXSettingsPreferences.setBoolean("tab_home",old[7]);MeloXSettingsPreferences.setBoolean("tab_explore",old[8])
         }
     }
 }
