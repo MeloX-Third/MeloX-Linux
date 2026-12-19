@@ -16,8 +16,24 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import melox.platform.getPreferences
+import melox.player.FfmpegLocator
 
 class LocalAudioMetadataTest {
+    private companion object {
+        val fixtureDecoder by lazy {
+            val verified = FfmpegLocator.command().singleOrNull()?.let(::File)
+            checkNotNull(verified) { "L01 requires the app's manifest-verified FFmpeg for this test OS (Git LFS pointer is not a decoder)" }
+            check(verified.isFile && verified.canExecute()) { "L01: the manifest-verified decoder cannot execute" }
+            System.getenv("L01_FIXTURE_DECODER")?.takeIf(String::isNotBlank)?.let { configured ->
+                val file = File(configured).canonicalFile
+                check(file.isFile && file.canExecute() && Files.mismatch(file.toPath(), verified.toPath()) == -1L) {
+                    "L01 fixture decoder override must match the app's manifest-verified binary"
+                }
+                file
+            } ?: verified
+        }
+    }
+
     @Test fun pcmDurationAndRiffTagsAreBasedOnActualData() = fixture { root ->
         val track = root.resolve("Wrong name.wav")
         Files.write(track, wave(17_600))
@@ -71,7 +87,7 @@ class LocalAudioMetadataTest {
     }
 
     @Test fun manifestDecoderSupportsCompressedAndLosslessMetadataFromPrivateFd() = fixture { root ->
-        val ffmpeg = File(requireNotNull(System.getenv("L01_FIXTURE_DECODER"))).canonicalFile
+        val ffmpeg = fixtureDecoder
         assertTrue(ffmpeg.isFile && ffmpeg.canExecute())
         val fileTypes = mapOf("mp3" to "audio/mpeg", "m4a" to "audio/mp4", "flac" to "audio/flac", "opus" to "audio/ogg")
         for ((ext,mime) in fileTypes) {
@@ -107,7 +123,7 @@ class LocalAudioMetadataTest {
             assertTrue((System.nanoTime() - start) / 1_000_000 < 2500)
             Files.list(stash).use { assertEquals(0L, it.count()) }
         }
-        val ffmpeg = File(requireNotNull(System.getenv("L01_FIXTURE_DECODER"))).canonicalFile
+        val ffmpeg = fixtureDecoder
         val actual = LocalAudioMetadataProbe({ listOf(ffmpeg.absolutePath) }, { stash })
         assertNull(actual.read(input, localDiskStamp(input)))
         Files.list(stash).use { assertEquals(0L, it.count()) }
@@ -138,7 +154,7 @@ class LocalAudioMetadataTest {
 
     private fun fixture(block: suspend (Path) -> Unit) = runBlocking<Unit> {
         val home = File(System.getProperty("user.home"))
-        check(File(home, "isolated-l01-fixture.marker").isFile)
+        check(File(home, "isolated-l09-fixture.marker").isFile) { "The Gradle test task must supply its isolated disposable home" }
         val path = Files.createTempDirectory(home.toPath(), "l01-")
         try { block(path) } finally { path.toFile().deleteRecursively() }
     }
