@@ -1,6 +1,8 @@
 package melox.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,6 +48,7 @@ internal fun PinnedAboutSettings() {
     var source by remember { mutableStateOf(routing.selectedSource()) }
     var status by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
+    var logViewer by remember { mutableStateOf<MeloXLogReview?>(null) }
     var logReview by remember { mutableStateOf<MeloXLogReview?>(null) }
     var logStatus by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
@@ -167,6 +170,13 @@ internal fun PinnedAboutSettings() {
         Text(it, Modifier.testTag("about-log-export-status").padding(top = 8.dp),
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f))
     }
+    SettingsActionButton(pinnedString("desktop_log_view_action"), Modifier.testTag("about-view-recent-logs")) {
+        logViewer = MeloXLogExporter.previewRecentLogs()
+    }
+    logViewer?.let { snapshot ->
+        RecentProcessLogsViewer(snapshot) { logViewer = null }
+    }
+    Spacer(Modifier.height(10.dp))
     SettingsActionButton(
         pinnedString(if (exporting) "settings_about_exporting" else "settings_about_log_review_action"),
         Modifier.testTag("about-export-logs"),
@@ -178,27 +188,7 @@ internal fun PinnedAboutSettings() {
     logReview?.let { reviewed ->
         MeloXGlassDialog(true, onDismiss = { logReview = null }, modifier = Modifier.testTag("about-log-export-info")) {
             Text(pinnedString("settings_about_log_review_title"), style = MaterialTheme.typography.titleMedium)
-            Text(pinnedString("settings_about_log_review_scope", MeloXProcessLogs.Capacity, MeloXLogExporter.PreviewBudgetBytes / 1024),
-                fontSize = 13.sp, lineHeight = 19.sp)
-            Text(pinnedString("settings_about_log_review_count", reviewed.entries.size, reviewed.retainedEntries),
-                Modifier.testTag("about-log-review-count"), fontSize = 13.sp)
-            if (reviewed.truncated) Text(pinnedString("settings_about_log_review_truncated"),
-                Modifier.testTag("about-log-review-truncated"), fontSize = 13.sp)
-            if (reviewed.entries.isEmpty()) Text(pinnedString("settings_about_log_review_empty"),
-                Modifier.testTag("about-log-review-empty"), fontSize = 13.sp)
-            else {
-                val scroll = rememberLazyListState(initialFirstVisibleItemIndex = reviewed.entries.lastIndex)
-                LazyColumn(
-                    Modifier.fillMaxWidth().height(212.dp).testTag("about-log-review-entries"),
-                    state = scroll,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(vertical = 6.dp),
-                ) {
-                    items(reviewed.entries) { entry ->
-                        Text(entry, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
-                    }
-                }
-            }
+            RecentProcessLogEntries(reviewed)
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(pinnedString("action_cancel"), Modifier.weight(1f).testTag("about-export-cancel")) { logReview = null }
                 SettingsActionButton(pinnedString("settings_about_log_review_save"), Modifier.weight(1f).testTag("about-log-review-save")) {
@@ -261,6 +251,57 @@ internal fun InstalledBuildNotes(installedRelease: String?, dismiss: () -> Unit)
                     }
                 }
                 SettingsActionButton(pinnedString("desktop_build_notes_done"), Modifier.fillMaxWidth().testTag("about-build-notes-close"), onClick = dismiss)
+            }
+        }
+    }
+}
+
+
+/** The viewer has no save callback, file chooser or access to persisted diagnostics. */
+@Composable
+private fun RecentProcessLogsViewer(snapshot: MeloXLogReview, dismiss: () -> Unit) {
+    val title = pinnedString("desktop_log_view_title")
+    val owner = remember { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow }
+    androidx.compose.ui.window.DialogWindow(
+        onCloseRequest = dismiss, title = title, resizable = true,
+        state = androidx.compose.ui.window.rememberDialogState(width = 510.dp, height = 472.dp),
+        onPreviewKeyEvent = {
+            if (it.key == Key.Escape && it.type == KeyEventType.KeyUp) { dismiss(); true } else false
+        },
+    ) {
+        LaunchedEffect(owner) { if (owner != null) window.setLocationRelativeTo(owner) }
+        androidx.compose.material3.Surface(Modifier.fillMaxSize().testTag("about-log-view")) {
+            Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    RecentProcessLogEntries(snapshot, readOnly = true)
+                }
+                SettingsActionButton(pinnedString("desktop_log_view_done"), Modifier.fillMaxWidth().testTag("about-log-view-done"), onClick = dismiss)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentProcessLogEntries(reviewed: MeloXLogReview, readOnly: Boolean = false) {
+    Text(pinnedString("settings_about_log_review_scope", MeloXProcessLogs.Capacity, MeloXLogExporter.PreviewBudgetBytes / 1024),
+        fontSize = 13.sp, lineHeight = 19.sp)
+    Text(pinnedString("settings_about_log_review_count", reviewed.entries.size, reviewed.retainedEntries),
+        Modifier.testTag("about-log-review-count"), fontSize = 13.sp)
+    if (reviewed.truncated) Text(pinnedString(if (readOnly) "desktop_log_view_truncated" else "settings_about_log_review_truncated"),
+        Modifier.testTag("about-log-review-truncated"), fontSize = 13.sp)
+    if (reviewed.entries.isEmpty()) Text(pinnedString("settings_about_log_review_empty"),
+        Modifier.testTag("about-log-review-empty"), fontSize = 13.sp)
+    else {
+        val scroll = rememberLazyListState(initialFirstVisibleItemIndex = reviewed.entries.lastIndex)
+        LazyColumn(
+            Modifier.fillMaxWidth().height(212.dp).testTag("about-log-review-entries"),
+            state = scroll,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
+            items(reviewed.entries) { entry ->
+                Text(entry, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
             }
         }
     }
