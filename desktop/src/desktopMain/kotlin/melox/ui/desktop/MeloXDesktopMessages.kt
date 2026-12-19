@@ -18,17 +18,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import melox.account.NeteaseMessageSession
 import melox.account.NeteaseSessionStore
 import melox.network.MeloXMessageContact
 import melox.network.MeloXPrivateMessage
 import melox.network.MeloXPrivateMessageResource
 import melox.network.MeloXPrivateMessageResourceKind
+import melox.ui.legal.pinnedString
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.navigation.MeloXCollectionLaunchBus
@@ -69,7 +74,7 @@ private fun SessionDesktopMessages(revision: Long, onLogin: () -> Unit) {
             val (owner, contacts) = ops.inbox(true)
             binding.requireCurrent()
             userId = owner
-            conversations = contacts
+            conversations = messageContactsForOwner(owner, contacts)
             phase = DesktopMessagePhase.Loaded
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: desktopString("ui.desktop.messages.load_failed"); phase = DesktopMessagePhase.Failed }
@@ -94,7 +99,7 @@ private fun SessionDesktopMessages(revision: Long, onLogin: () -> Unit) {
                     Text(desktopString("ui.desktop.messages.conversations"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(conversations.size.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     DesktopIconButton(MeloXSymbol.Refresh, "desktop-messages-refresh", enabled = phase != DesktopMessagePhase.Loading) { scope.launch { load() } }
-                    DesktopIconButton(MeloXSymbol.Badge, "desktop-messages-compose") { composing = true }
+                    DesktopIconButton(MeloXSymbol.Badge, "desktop-messages-compose", label = pinnedString("desktop_messages_new_private")) { composing = true }
                 }
                 HorizontalDivider(thickness = .5.dp)
                 Box(Modifier.weight(1f)) {
@@ -127,16 +132,16 @@ private fun SessionDesktopMessages(revision: Long, onLogin: () -> Unit) {
             }
         }
     }
-    if (composing) DesktopNewMessageSheet(conversations, { composing = false }) { contact ->
+    if (composing) MessageContactPicker(binding, ops, { composing = false }) { contact ->
         composing = false
         selected = contact
     }
 }
 
 @Composable
-private fun DesktopIconButton(symbol: MeloXSymbol, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun DesktopIconButton(symbol: MeloXSymbol, tag: String, enabled: Boolean = true, label: String? = null, onClick: () -> Unit) {
     Box(Modifier.size(24.dp).clip(RoundedCornerShape(5.dp)).clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-        .testTag(tag), contentAlignment = Alignment.Center) {
+        .testTag(tag).semantics { if (label != null) contentDescription = label }, contentAlignment = Alignment.Center) {
         MeloXSymbolIcon(symbol, size = 14, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) .8f else .3f))
     }
 }
@@ -283,32 +288,83 @@ private fun DesktopMessageResource(resource: MeloXPrivateMessageResource) {
     }
 }
 
+/**
+ * Android's start-message selector is not the inbox. Load follows only from
+ * this opened surface; filtering, dismissing and choosing do not send messages.
+ */
 @Composable
-private fun DesktopNewMessageSheet(contacts: List<MeloXMessageContact>, onDismiss: () -> Unit, onPick: (MeloXMessageContact) -> Unit) {
-    var query by remember { mutableStateOf("") }
+internal fun MessageContactPicker(
+    binding: NeteaseMessageSession,
+    gateway: DesktopMessageGateway,
+    onDismiss: () -> Unit,
+    onPick: (MeloXMessageContact) -> Unit,
+) {
+    var query by remember(binding) { mutableStateOf("") }
+    var reload by remember(binding) { mutableIntStateOf(0) }
+    var phase by remember(binding) { mutableStateOf(DesktopMessagePhase.Loading) }
+    var contacts by remember(binding) { mutableStateOf<List<MeloXMessageContact>>(emptyList()) }
     val scroll = rememberLazyListState()
+
+    LaunchedEffect(binding, gateway, reload) {
+        phase = DesktopMessagePhase.Loading
+        try {
+            binding.requireCurrent()
+            val (owner, rows) = gateway.inbox(desktop = false)
+            coroutineContext.ensureActive()
+            binding.requireCurrent()
+            contacts = messageContactsForOwner(owner, rows)
+            phase = DesktopMessagePhase.Loaded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            coroutineContext.ensureActive()
+            binding.requireCurrent()
+            phase = DesktopMessagePhase.Failed
+        }
+    }
+
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.size(420.dp, 520.dp).testTag("desktop-message-compose"), shape = RoundedCornerShape(10.dp)) {
+        Surface(Modifier.widthIn(max = 420.dp).fillMaxWidth().heightIn(max = 520.dp).fillMaxHeight().testTag("desktop-message-compose"),
+            shape = RoundedCornerShape(10.dp)) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(desktopString("ui.messages.start_private_message"), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    DesktopDialogButton("ui.common.cancel", onClick = onDismiss)
+                    Text(pinnedString("desktop_messages_new_private"), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onDismiss, modifier = Modifier.testTag("message-contact-picker-cancel")) {
+                        Text(pinnedString("desktop_messages_cancel"))
+                    }
                 }
                 HorizontalDivider(thickness = .5.dp)
+                val searchLabel = pinnedString("desktop_messages_search_following")
                 BasicTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(14.dp)
                     .clip(RoundedCornerShape(7.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f))
-                    .padding(horizontal = 10.dp, vertical = 8.dp).testTag("desktop-message-compose-search"),
-                    textStyle = LocalTextStyle.current,
-                    decorationBox = { inner -> Box { if (query.isEmpty()) Text(desktopString("ui.messages.search_following"),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f)); inner() } })
+                    .padding(horizontal = 10.dp, vertical = 8.dp).testTag("desktop-message-compose-search")
+                    .semantics { contentDescription = searchLabel },
+                    textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface),
+                    decorationBox = { inner -> Box { if (query.isEmpty()) Text(searchLabel, color = MaterialTheme.colorScheme.onSurfaceVariant); inner() } })
                 val filtered = remember(query, contacts) {
-                    if (query.isBlank()) contacts else contacts.filter { it.name.contains(query.trim(), ignoreCase = true) }
+                    val keyword = query.trim()
+                    if (keyword.isEmpty()) contacts else contacts.filter {
+                        it.name.contains(keyword, ignoreCase = true) || it.signature.contains(keyword, ignoreCase = true)
+                    }
                 }
-                if (filtered.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(desktopString("ui.messages.no_messages"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else LazyColumn(Modifier.fillMaxSize().desktopPromotedDragScroll(scroll), state = scroll) {
-                    items(filtered, key = { it.id }) { contact ->
-                        DesktopConversationRow(contact, false) { onPick(contact) }
+                when {
+                    phase == DesktopMessagePhase.Loading -> Box(Modifier.fillMaxSize().testTag("message-contact-picker-loading"), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+                    }
+                    phase == DesktopMessagePhase.Failed -> Column(Modifier.fillMaxSize().padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Text(pinnedString("desktop_messages_contacts_failed"), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { phase = DesktopMessagePhase.Loading; reload++ },
+                            modifier = Modifier.testTag("message-contact-picker-retry")) { Text(pinnedString("desktop_messages_retry")) }
+                    }
+                    filtered.isEmpty() -> Box(Modifier.fillMaxSize().padding(16.dp).testTag("message-contact-picker-empty"), contentAlignment = Alignment.Center) {
+                        Text(pinnedString(if (contacts.isEmpty()) "desktop_messages_no_following" else "desktop_messages_no_matches"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    else -> LazyColumn(Modifier.fillMaxSize().desktopPromotedDragScroll(scroll), state = scroll) {
+                        items(filtered, key = { it.id }) { contact ->
+                            DesktopConversationRow(contact, false) { if (binding.current()) onPick(contact) }
+                        }
                     }
                 }
             }

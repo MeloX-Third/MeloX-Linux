@@ -8,16 +8,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -25,9 +28,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import melox.account.NeteaseSessionStore
 import melox.network.MeloXMessageContact
@@ -35,6 +41,10 @@ import melox.network.MeloXPrivateMessage
 import melox.ui.foundation.MeloXIosListRow
 import melox.ui.foundation.MeloXIosTopBar
 import melox.ui.foundation.MeloXSymbol
+import melox.ui.foundation.MeloXSymbolIcon
+import melox.ui.desktop.MessageContactPicker
+import melox.ui.desktop.messageContactsForOwner
+import melox.ui.legal.pinnedString
 import melox.ui.glass.MeloXGlassTextField
 import melox.ui.theme.MeloXColors
 import melox.settings.MeloXSettingsRuntime
@@ -57,21 +67,46 @@ private fun CompactSessionMessages(revision: Long, onBack: (() -> Unit)?, onLogi
     var contacts by remember { mutableStateOf<List<MeloXMessageContact>>(emptyList()) }
     var selected by remember { mutableStateOf<MeloXMessageContact?>(null) }
     var loading by remember { mutableStateOf(loggedIn) }
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(revision) {
-        contacts = emptyList(); selected = null; error = null; loading = loggedIn
+    var error by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var composing by remember { mutableStateOf(false) }
+    LaunchedEffect(revision, reload) {
         if (!loggedIn) return@LaunchedEffect
-        runCatching {
-            ops.inbox(false).second
-        }.onSuccess { binding.requireCurrent(); contacts = it }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "私信加载失败" }
-        loading = false
+        error = false
+        loading = true
+        try {
+            binding.requireCurrent()
+            val (owner, rows) = ops.inbox(desktop = true)
+            coroutineContext.ensureActive()
+            binding.requireCurrent()
+            contacts = messageContactsForOwner(owner, rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            coroutineContext.ensureActive()
+            binding.requireCurrent()
+            error = true
+        } finally { loading = false }
+    }
+    fun refresh() {
+        if (!loading) { loading = true; reload++ }
     }
     val open = selected
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(MeloXColors.pageBackground()).padding(top = 18.dp)) {
-        MeloXIosTopBar(title = "私信", onBack = onBack)
+        MeloXIosTopBar(title = pinnedString("desktop_messages_inbox_title"), onBack = onBack) {
+            if (loggedIn && open == null) {
+                CompactMessageAction(MeloXSymbol.Person, pinnedString("desktop_messages_new_private"),
+                    "compact-messages-compose", enabled = true) { composing = true }
+                CompactMessageAction(MeloXSymbol.Refresh, pinnedString("desktop_messages_refresh"),
+                    "compact-messages-refresh", enabled = !loading, onClick = ::refresh)
+            }
+        }
+        if (error && contacts.isNotEmpty()) {
+            Text(pinnedString("desktop_messages_inbox_failed"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag("compact-messages-retained-error"), color = MaterialTheme.colorScheme.error)
+        }
         when {
             !loggedIn -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -79,18 +114,24 @@ private fun CompactSessionMessages(revision: Long, onBack: (() -> Unit)?, onLogi
                     if (onLogin != null) melox.ui.desktop.DesktopDialogButton("ui.common.login", prominent = true, onClick = onLogin)
                 }
             }
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MeloXColors.Primary)
+            loading && contacts.isEmpty() -> Box(Modifier.fillMaxSize().testTag("compact-messages-loading"), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
             }
-            error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(error.orEmpty(), color = MeloXColors.Error)
+            error && contacts.isEmpty() -> Column(Modifier.fillMaxSize().padding(20.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(pinnedString("desktop_messages_inbox_failed"), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = ::refresh, modifier = Modifier.testTag("compact-messages-retry")) {
+                    Text(pinnedString("desktop_messages_retry"))
+                }
             }
-            contacts.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("没有联系人", color = MeloXColors.pageOnSurfaceVariant())
+            contacts.isEmpty() -> Box(Modifier.fillMaxSize().testTag("compact-messages-empty"), contentAlignment = Alignment.Center) {
+                Text(pinnedString("desktop_messages_no_conversations"), color = MeloXColors.pageOnSurfaceVariant())
             }
             else -> LazyColumn(contentPadding = PaddingValues(bottom = 140.dp)) {
                 items(contacts, key = { it.id }) { contact ->
                     MeloXIosListRow(
+                        modifier = Modifier.testTag("compact-message-contact:${contact.id}"),
                         title = contact.name,
                         subtitle = contact.latestMessage ?: contact.signature,
                         leadingIcon = MeloXSymbol.Person,
@@ -101,6 +142,18 @@ private fun CompactSessionMessages(revision: Long, onBack: (() -> Unit)?, onLogi
         }
     }
     melox.ui.navigation.MeloXDetailOverlay(open, { selected = null }) { contact -> androidx.compose.runtime.key(contact.id) { MessageThread(contact, binding, ops, onBack = { selected = null }) } }
+    }
+    if (composing) MessageContactPicker(binding, ops, { composing = false }) { contact ->
+        composing = false
+        selected = contact
+    }
+}
+
+@Composable
+private fun CompactMessageAction(symbol: MeloXSymbol, label: String, tag: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).testTag(tag).semantics { contentDescription = label }
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        MeloXSymbolIcon(symbol, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

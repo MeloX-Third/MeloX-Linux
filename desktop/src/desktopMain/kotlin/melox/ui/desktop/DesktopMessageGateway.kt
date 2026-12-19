@@ -21,7 +21,8 @@ private class CurrentNeteaseMessageGateway(private val binding: NeteaseMessageSe
     private val owner = CurrentMessageOwner(binding::requireCurrent) { account.accountProfile().userId }
 
     override suspend fun inbox(desktop: Boolean) = owner.withOwner { id ->
-        if (desktop) messages.privateMessageConversations(id) else messages.messageContacts(id)
+        if (desktop) messages.privateMessageConversations(id, limit = 50)
+        else messages.messageContacts(id, limit = 1_000)
     }
     override suspend fun history(contactId: Long): List<MeloXPrivateMessage> {
         binding.requireCurrent()
@@ -39,3 +40,7 @@ internal val LocalDesktopMessageGateway = staticCompositionLocalOf<(NeteaseMessa
     val factory = LocalDesktopMessageGateway.current
     return remember(binding, factory) { factory(binding) }
 }
+
+/** Match the Android owner/duplicate exclusion before creating keyed list rows. */
+internal fun messageContactsForOwner(owner: Long, contacts: List<MeloXMessageContact>): List<MeloXMessageContact> =
+    contacts.asSequence().filter { it.id > 0L && it.id != owner }.distinctBy { it.id }.toList()
