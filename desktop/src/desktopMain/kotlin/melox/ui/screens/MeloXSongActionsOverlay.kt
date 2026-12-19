@@ -252,7 +252,7 @@ private fun SongActionsContent(
                     modifier = Modifier.testTag("song-actions-error").padding(bottom = 6.dp)) }
                 when (target) {
                     SongActionPage.Main -> {
-                        BilibiliOffset(song)
+                        key(song.providerTrack?.id) { BilibiliOffset(song) }
                         Text("更多操作", Modifier.padding(bottom = 10.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         if (fromPlayer) SongActionRow("一起听", MeloXSymbol.Message, neteaseId != null,
                             subtitle = if (neteaseId == null) "一起听仅支持网易云音乐原生曲目" else null) { page = SongActionPage.ListenTogether }
@@ -623,7 +623,7 @@ private fun SongPlaylistRow(name: String, count: Int?, cover: String?, enabled: 
 }
 
 @Composable
-private fun BilibiliOffset(song: SearchSong) {
+internal fun BilibiliOffset(song: SearchSong, sliderModifier: Modifier = Modifier) {
     val provider = song.providerTrack?.takeIf { it.id.source == MusicSource.Bilibili } ?: return
     val persisted by melox.provider.bilibili.BilibiliLyricOffsetStore.state(provider.id.value)
     var displayed by remember(provider.id, persisted) { mutableStateOf(persisted) }
@@ -635,6 +635,6 @@ private fun BilibiliOffset(song: SearchSong) {
             onTransientValueChange = { displayed = it.toInt() },
             onValueChange = { displayed = it.toInt(); melox.provider.bilibili.BilibiliLyricOffsetStore.write(provider.id.value, displayed) },
             valueRange = -5_000f..5_000f, stepSize = 100f, visibilityThreshold = 1f,
-            contentDescription = pinnedString("player_lyric_offset"), modifier = Modifier.testTag("bilibili-lyric-offset"))
+            contentDescription = pinnedString("player_lyric_offset"), modifier = sliderModifier.testTag("bilibili-lyric-offset"))
     }
 }
