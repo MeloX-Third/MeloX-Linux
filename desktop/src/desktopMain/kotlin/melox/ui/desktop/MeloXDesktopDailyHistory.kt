@@ -155,7 +155,7 @@ private fun DesktopDailyHistoryCalendar(month: java.time.YearMonth, dates: List<
     selected: String?,
     today: java.time.LocalDate,
     onMonth: (java.time.YearMonth) -> Unit, onDate: (String) -> Unit, onToday: () -> Unit) {
-    val locale = java.util.Locale.getDefault()
+    val locale = melox.settings.MeloXAppLanguage.locale
     val archived = dates.toSet()
     Column(Modifier.widthIn(max = 560.dp).testTag("daily-history-calendar"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

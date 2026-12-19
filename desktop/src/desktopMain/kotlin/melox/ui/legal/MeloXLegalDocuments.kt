@@ -54,11 +54,14 @@ private object PinnedSettingsStrings {
         val suffix = when (locale.language) {
             "zh" -> if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) "zh-rTW" else "zh-rCN"
             "ja" -> "ja"
+            "tr" -> "tr"
             else -> return values
         }
         return localized.getOrPut(suffix) {
             Properties(values).apply {
-                checkNotNull(PinnedSettingsStrings::class.java.classLoader.getResourceAsStream("parity/pinned-settings-pages-$suffix.properties"))
+                // The current Android tr export is intentionally not part of older pinned audits.
+                val resource = if (suffix == "tr") "desktop-overlay/android-current-tr.properties" else "parity/pinned-settings-pages-$suffix.properties"
+                checkNotNull(PinnedSettingsStrings::class.java.classLoader.getResourceAsStream(resource))
                     .reader(Charsets.UTF_8).use(::load)
                 loadOverlay("android-settings-port-$suffix.properties")
             }
@@ -67,7 +70,7 @@ private object PinnedSettingsStrings {
 }
 
 internal fun pinnedString(key: String, vararg args: Any): String {
-    val locale = Locale.getDefault()
+    val locale = melox.settings.MeloXAppLanguage.locale
     val value = checkNotNull(PinnedSettingsStrings.forLocale(locale).getProperty(key)) { "Missing pinned Android string: $key" }
     return if (args.isEmpty()) value else String.format(locale, value, *args)
 }

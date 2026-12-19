@@ -375,6 +375,7 @@ object MeloXSettingsRuntime {
 
     /** Reads only state required to draw the first root frame. The remaining settings load after setContent. */
     fun initializeCritical() {
+        MeloXAppLanguage.initialize()
         customBackgroundPath = prefs().getString("player_custom_background_path", "").orEmpty()
         desktopLayoutEnabled = prefs().getBoolean("general_desktop_layout", false)
         closeToTrayEnabled = prefs().getBoolean("windows_close_to_tray", true)
@@ -406,6 +407,7 @@ object MeloXSettingsRuntime {
     fun initialize(force: Boolean = false) {
         if (initialized && !force) return
         initialized = true
+        MeloXAppLanguage.initialize()
         performanceOverlayEnabled = prefs().getBoolean("developer_performance_overlay", false)
         themeMode = runCatching {
             MeloXThemeMode.valueOf((prefs().getString("theme_mode", MeloXThemeMode.System.name) ?: MeloXThemeMode.System.name))

@@ -1,6 +1,5 @@
 package melox.ui.desktop
 
-import java.util.Locale
 import java.util.Properties
 
 /** Native Desktop source labels are independent of the pinned Android resources. */
@@ -16,7 +15,7 @@ private object DesktopStrings {
 }
 
 internal fun desktopString(key: String): String {
-    val locale = Locale.getDefault()
+    val locale = melox.settings.MeloXAppLanguage.locale
     val simplified = locale.language == "zh" && locale.script != "Hant" && locale.country !in setOf("TW", "HK", "MO")
     return checkNotNull((if (simplified) DesktopStrings.chinese.getProperty(key) else null)
         ?: DesktopStrings.english.getProperty(key)) { key }
@@ -24,7 +23,7 @@ internal fun desktopString(key: String): String {
 
 /** Adapt Foundation format specifiers at the call site; exported values stay byte-pure. */
 internal fun desktopFormat(key: String, vararg arguments: Any): String =
-    String.format(Locale.getDefault(), desktopString(key).replace("%ld", "%d").replace("%@", "%s"), *arguments)
+    String.format(melox.settings.MeloXAppLanguage.locale, desktopString(key).replace("%ld", "%d").replace("%@", "%s"), *arguments)
 
 internal fun desktopQualityTitle(quality: melox.audio.MusicQuality): String = desktopString("ui.settings.audio_quality." + when (quality) {
     melox.audio.MusicQuality.Standard -> "standard"
@@ -39,7 +38,8 @@ internal fun desktopQualityTitle(quality: melox.audio.MusicQuality): String = de
 
 /** Windows-only integration labels: no corresponding toggle exists in the macOS source. */
 internal fun desktopPlatformString(key: String): String {
-    val chinese = Locale.getDefault().language == "zh"
+    val language = melox.settings.MeloXAppLanguage.locale.language
+    val chinese = language == "zh"
     return when (key) {
         "daily-history-retention" -> if (chinese) "仅保存在本机，最多保留 30 个有记录的日期。" else "Stored only on this device, for up to 30 days with saved entries."
         "daily-history-sign-in" -> if (chinese) "查看新的每日推荐需要先登录网易云音乐。" else "Sign in to NetEase to open new daily recommendations."
@@ -62,6 +62,19 @@ internal fun desktopPlatformString(key: String): String {
         "about_developer" -> if (chinese) "开发者：lladlam（MeloX Windows）" else "Developer: lladlam (MeloX Windows)"
         "about_copyright" -> if (chinese) "© %d lladlam。MeloX 是非官方第三方网易云音乐客户端。" else "© %d lladlam. MeloX is an unofficial third-party NetEase Cloud Music client."
         "avatar_initial" -> "M"
+        "language_title" -> when (language) {
+            "zh" -> "应用语言"
+            "ja" -> "アプリの言語"
+            "tr" -> "Uygulama dili"
+            else -> "Application language"
+        }
+        "language_system" -> when (language) {
+            "zh" -> "跟随系统"
+            "ja" -> "システムの設定"
+            "tr" -> "Sistemi takip et"
+            else -> "System default"
+        }
+        "language_turkish_note" -> "Masaüstü Türkçe çevirisi kısmi. Bazı etiketler İngilizce veya özgün dilinde kalabilir."
         "layout_title" -> if (chinese) "电脑端布局" else "Desktop layout"
         "layout_hint" -> if (chinese) "使用 MeloX 电脑端侧栏和底部播放器；关闭可切回当前布局" else "Use the MeloX desktop sidebar and bottom player; turn off to restore the current layout"
         "settings" -> if (chinese) "设置" else "Settings"

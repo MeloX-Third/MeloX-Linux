@@ -57,6 +57,7 @@ import melox.platform.meloXCacheDir
 import melox.platform.meloXDataDir
 import melox.playback.MeloXMediaCache
 import melox.playback.PlaybackCommands
+import melox.settings.MeloXAppLanguage
 import melox.settings.MeloXPlayerBackgroundMode
 import melox.settings.MeloXPlayerShell
 import melox.settings.MeloXSettingsPreferences
@@ -517,6 +518,17 @@ private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSourc
 @Composable
 private fun GeneralSettings() {
     SettingsGlassGroup {
+        val languages = listOf("system" to melox.ui.desktop.desktopPlatformString("language_system"),
+            "zh-CN" to "简体中文", "zh-TW" to "繁體中文", "en-US" to "English", "ja-JP" to "日本語", "tr" to "Türkçe")
+        Box(Modifier.testTag("application_language")) {
+            MeloXSettingsDropdown(melox.ui.desktop.desktopPlatformString("language_title"), MeloXAppLanguage.selectedTag,
+                languages, onSelected = MeloXAppLanguage::select, grouped = true)
+        }
+        if (MeloXAppLanguage.locale.language == "tr") {
+            Text(melox.ui.desktop.desktopPlatformString("language_turkish_note"),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("application-language-turkish-partial"),
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         SettingsExternalToggleRow(melox.ui.desktop.desktopPlatformString("layout_title"),
             MeloXSettingsRuntime.desktopLayoutEnabled, "setting-general_desktop_layout",
             subtitle = melox.ui.desktop.desktopPlatformString("layout_hint")) {
