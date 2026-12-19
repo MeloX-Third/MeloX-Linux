@@ -75,8 +75,6 @@ import melox.music.model.MusicArtistSummary
 import melox.music.model.MusicPlaylistSummary
 import melox.music.model.MusicSource
 import melox.music.model.MusicTrack
-import melox.music.provider.AlbumCapability
-import melox.music.provider.ArtistCapability
 import melox.music.provider.CatalogSearchCapability
 import melox.music.provider.MeloXLegacyUiBridge
 import melox.music.provider.MeloXMusicProviders
@@ -677,10 +675,12 @@ fun SearchScreen(
         }) { target ->
             when (target) {
                 is SearchDetailDestination.Playlist -> PlaylistDetailScreen(MeloXLegacyUiBridge.playlist(target.value), onBack = { selectedProviderPlaylist = null })
-                is SearchDetailDestination.Album -> ProviderCollectionDetail(target.value.title, "", target.value.artworkUrl,
-                    load = { (currentProvider as? AlbumCapability)?.albumDetail(target.value)?.tracks.orEmpty() }, onBack = { selectedProviderAlbum = null })
-                is SearchDetailDestination.Artist -> ProviderCollectionDetail(target.value.name, "", target.value.artworkUrl,
-                    load = { (currentProvider as? ArtistCapability)?.artistDetail(target.value)?.tracks.orEmpty() }, onBack = { selectedProviderArtist = null })
+                is SearchDetailDestination.Album -> ProviderSearchCollectionDetail(
+                    ProviderSearchCollection.Album(target.value), providerRegistry,
+                    active = selectedProviderAlbum?.id == target.value.id, onBack = { selectedProviderAlbum = null })
+                is SearchDetailDestination.Artist -> ProviderSearchCollectionDetail(
+                    ProviderSearchCollection.Artist(target.value), providerRegistry,
+                    active = selectedProviderArtist?.id == target.value.id, onBack = { selectedProviderArtist = null })
                 is SearchDetailDestination.Media -> {
                     val item = target.value
                     when (item.kind) {
@@ -1041,6 +1041,84 @@ private fun SearchCategoryPage(
                             Text(playlist.name, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${playlist.trackCount} 首 · ${playlist.creatorName}", color = MeloXColors.pageOnSurfaceVariant(), fontSize = 13.sp)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderSearchCollectionDetail(
+    target: ProviderSearchCollection,
+    registry: melox.music.provider.MusicProviderRegistry,
+    active: Boolean,
+    onBack: () -> Unit,
+) {
+    val session = remember(registry, target.id, target.capability) { ProviderSearchCollectionSession(registry, target) }
+    val accountRevision by session.revision.collectAsState()
+    var progress by remember(session) { mutableStateOf(ProviderCollectionProgress()) }
+    var problem by remember(session) { mutableStateOf<ProviderCollectionProblem?>(null) }
+    var playbackFailed by remember(session) { mutableStateOf(false) }
+    var loading by remember(session) { mutableStateOf(true) }
+    var retry by remember(session) { mutableIntStateOf(0) }
+    LaunchedEffect(session, active, accountRevision, retry) {
+        if (!active || accountRevision != session.openedAt) return@LaunchedEffect
+        loading = true
+        problem = null
+        try {
+            while (progress.nextPage != null) progress = session.next(progress)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            problem = (failure as? ProviderCollectionLoadException)?.problem ?: ProviderCollectionProblem.LoadFailed
+        } finally {
+            loading = false
+        }
+    }
+    val current = accountRevision == session.openedAt
+    val displayedProblem = if (current) problem else ProviderCollectionProblem.AccountChanged
+    val tracks = if (current) progress.tracks else emptyList()
+    val loadingCurrent = current && loading
+    val error = displayedProblem?.let { pinnedString(it.stringKey) }
+        ?: pinnedString("search_play_failed").takeIf { current && playbackFailed }
+    val onRetry = { playbackFailed = false; retry++; Unit }
+    androidx.compose.runtime.key(session) {
+        if (MeloXSettingsRuntime.desktopLayoutEnabled) {
+            melox.ui.desktop.MeloXDesktopProviderCollection(target.title, "", target.artwork, tracks, loadingCurrent,
+                error, onBack, onRetry, showPartialTracks = true, retryEnabled = displayedProblem?.retryable == true,
+                canPlay = { session.revision.value == session.openedAt })
+        } else {
+            Column(Modifier.fillMaxSize().padding(top = 26.dp)) {
+                MeloXIosTopBar(title = target.title, onBack = onBack)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MeloXBrowseArtworkImage(target.artwork, MeloXColors.SurfaceVariant,
+                        Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
+                    Text(target.title, Modifier.padding(start = 16.dp), color = MeloXColors.pageOnSurface(),
+                        fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                }
+                when {
+                    loadingCurrent && tracks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = SearchAccent)
+                    }
+                    loadingCurrent -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
+                    error != null -> Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+                        .testTag("search-collection-error"), verticalAlignment = Alignment.CenterVertically) {
+                        Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                        if (displayedProblem?.retryable == true) {
+                            androidx.compose.material3.TextButton(onClick = onRetry) { Text(melox.ui.desktop.desktopString("ui.common.retry")) }
+                        }
+                    }
+                }
+                if (tracks.isNotEmpty() || (!loadingCurrent && error == null)) {
+                    Box(Modifier.weight(1f)) {
+                        ProviderSearchSongResults(tracks, onPlay = { track ->
+                            if (session.revision.value == session.openedAt) {
+                                ProviderPlaybackCommands.playQueue(tracks, track.id,
+                                    onFailure = { playbackFailed = true })
+                            }
+                        })
                     }
                 }
             }

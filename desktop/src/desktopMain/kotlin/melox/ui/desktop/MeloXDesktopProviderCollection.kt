@@ -29,7 +29,8 @@ import melox.ui.theme.MeloXDesktopTextFontFamily
 /** Desktop collection header/list for provider albums and artists opened from Search. */
 @Composable
 internal fun MeloXDesktopProviderCollection(title: String, subtitle: String, artwork: String?, tracks: List<MusicTrack>,
-    loading: Boolean, error: String?, onBack: () -> Unit, onRetry: () -> Unit) {
+    loading: Boolean, error: String?, onBack: () -> Unit, onRetry: () -> Unit,
+    showPartialTracks: Boolean = false, retryEnabled: Boolean = true, canPlay: () -> Boolean = { true }) {
     val queue by PlaybackCommands.queue.collectAsState()
     val playback by melox.player.AudioPlayer.state.collectAsState()
     val scroll = rememberLazyListState()
@@ -53,35 +54,41 @@ internal fun MeloXDesktopProviderCollection(title: String, subtitle: String, art
                             if (subtitle.isNotBlank()) Text(subtitle, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(desktopFormat("ui.common.song_count", tracks.size), fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            DesktopDialogButton("ui.common.play_all", tracks.isNotEmpty(), "desktop-provider-collection-play",
-                                prominent = true) { tracks.firstOrNull()?.let { ProviderPlaybackCommands.playQueue(tracks, it.id) } }
+                            DesktopDialogButton("ui.common.play_all",
+                                tracks.isNotEmpty() && (!showPartialTracks || (!loading && error == null)),
+                                "desktop-provider-collection-play", prominent = true) {
+                                if (canPlay()) tracks.firstOrNull()?.let { ProviderPlaybackCommands.playQueue(tracks, it.id) }
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                 }
             }
-            when {
-                loading -> item("loading") {
-                    Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    }
+            if (loading) item("loading") {
+                Box(Modifier.fillMaxWidth().height(if (showPartialTracks && tracks.isNotEmpty()) 38.dp else 300.dp),
+                    contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
-                error != null -> item("error") {
-                    Column(Modifier.fillMaxWidth().height(260.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
-                        Text(error, color = MaterialTheme.colorScheme.error)
-                        DesktopDialogButton("ui.common.retry", onClick = onRetry)
-                    }
+            }
+            if (error != null) item("error") {
+                Column(Modifier.fillMaxWidth().heightIn(min = if (showPartialTracks && tracks.isNotEmpty()) 60.dp else 260.dp)
+                    .testTag("search-collection-error"), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                    if (retryEnabled) DesktopDialogButton("ui.common.retry", onClick = onRetry)
                 }
-                tracks.isEmpty() -> item("empty") {
-                    Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                        Text(desktopString("ui.desktop.library.empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+            }
+            if (!loading && error == null && tracks.isEmpty()) item("empty") {
+                Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                    Text(desktopString("ui.desktop.library.empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                else -> itemsIndexed(tracks, key = { _, track -> "${track.id.source.storageValue}:${track.id.value}" }) { index, track ->
-                    val song = melox.music.provider.MeloXLegacyUiBridge.track(track)
+            }
+            if (showPartialTracks || (!loading && error == null)) {
+                itemsIndexed(tracks, key = { _, track -> "${track.id.source.storageValue}:${track.id.value}" }) { index, track ->
+                    val song = MeloXLegacyUiBridge.track(track)
                     DesktopCollectionTrackRow(index + 1, song, queue.songs.getOrNull(queue.index)?.id == song.id,
-                        playback.isPlaying, false, { ProviderPlaybackCommands.playQueue(tracks, track.id) }, onMore = null, showsArtwork = true)
+                        playback.isPlaying, false,
+                        { if (canPlay()) ProviderPlaybackCommands.playQueue(tracks, track.id) }, onMore = null, showsArtwork = true)
                 }
             }
             item("clearance") { Spacer(Modifier.height(80.dp)) }
