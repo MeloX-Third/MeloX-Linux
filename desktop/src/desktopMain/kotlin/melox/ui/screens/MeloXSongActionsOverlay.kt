@@ -104,6 +104,14 @@ private fun SongActionsContent(
     val downloads = remember { MeloXDownloadStore.instance() }
     val track = song.providerTrack
     val neteaseId = song.neteaseSongId
+    val feedbackGate = melox.ui.desktop.LocalRecommendationFeedbackGate.current
+    val feedbackSessionRevision by NeteaseSessionStore.revision.collectAsState()
+    val feedbackAvailable = remember(feedbackGate, song, feedbackSessionRevision) { feedbackGate.isAvailable(song) }
+    val feedbackCopy = melox.ui.desktop.recommendationFeedbackCopy(java.util.Locale.getDefault().language == "zh")
+    var feedbackRequest by remember { mutableStateOf<melox.ui.desktop.PendingRecommendationFeedback?>(null) }
+    feedbackRequest?.let { request ->
+        melox.ui.desktop.RecommendationFeedbackDialog(request, feedbackCopy) { feedbackRequest = null }
+    }
     val provider = remember(track?.id?.source) { track?.let { MeloXMusicProviders.create()[it.id.source] } }
     val playlistWriter = provider as? PlaylistWriteCapability
     val playlistSync = provider as? PlaylistSyncCapability
@@ -321,6 +329,11 @@ private fun SongActionsContent(
                             SongActionRow("分享到网易云动态", MeloXSymbol.Message, !busy && neteaseId != null, separator = true) {
                                 launchOperation("动态分享失败") { social.shareSongToTimeline(requireNotNull(neteaseId)); message = "已分享到网易云动态" }
                             }
+                        if (feedbackAvailable) {
+                            SongActionRow(feedbackCopy.title, MeloXSymbol.XMark, !busy, separator = true) {
+                                feedbackRequest = feedbackGate.open(song)
+                            }
+                        }
                             SongActionRow("查看评论", MeloXSymbol.Chat, !busy && neteaseId != null, separator = true) {
                                 page = SongActionPage.Comments; loadComments()
                             }

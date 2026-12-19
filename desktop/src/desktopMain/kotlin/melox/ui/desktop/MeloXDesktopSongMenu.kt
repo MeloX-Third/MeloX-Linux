@@ -88,6 +88,11 @@ internal fun MeloXDesktopSongMenu(
     var playlistError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(true) }
+    val feedbackGate = LocalRecommendationFeedbackGate.current
+    val feedbackSessionRevision by NeteaseSessionStore.revision.collectAsState()
+    val feedbackAvailable = remember(feedbackGate, song, feedbackSessionRevision) { feedbackGate.isAvailable(song) }
+    val feedbackCopy = recommendationFeedbackCopy(java.util.Locale.getDefault().language == "zh")
+    var feedbackRequest by remember { mutableStateOf<PendingRecommendationFeedback?>(null) }
     var addOpen by remember { mutableStateOf(false) }
     var sleepOpen by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -225,8 +230,13 @@ internal fun MeloXDesktopSongMenu(
             DesktopSongMenuItem("ui.sleep.title", MeloXSymbol.Moon, "sleep", !busy, submenu = true) {
                 addOpen = false; sleepOpen = true
             }
+            if (feedbackAvailable) {
+                DesktopSongMenuItem(null, MeloXSymbol.XMark, "netease-recommendation-feedback", !busy, label = feedbackCopy.title) {
+                    feedbackGate.open(song)?.let { feedbackRequest = it; menuOpen = false }
+                }
+            }
             DesktopSongMenuItem("ui.song.view_information", MeloXSymbol.Info, "information") {
-                song.neteaseSongId?.let { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Song(it)) }
+                song.neteaseSongId?.let { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Song(it, song)) }
                     ?: MeloXSearchLaunchBus.post(song.name, MeloXSearchKind.Songs, track?.id?.source ?: MusicSource.Netease)
                 onDismiss()
             }
@@ -258,6 +268,12 @@ internal fun MeloXDesktopSongMenu(
             // Mac's create action creates a playlist; adding to it is a separate menu action.
             if (id != null) operations.createPlaylist(name, private) else requireNotNull(sync).createPlaylist(name)
             onSourcePlaylistChanged?.invoke(); onDismiss()
+        }
+    }
+    feedbackRequest?.let { request ->
+        RecommendationFeedbackDialog(request, feedbackCopy) {
+            feedbackRequest = null
+            menuOpen = true
         }
     }
     if (removing) DesktopMessageDialog("ui.playlists.remove_song", desktopFormat("ui.playlists.remove_song.message", song.name),

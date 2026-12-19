@@ -30,6 +30,7 @@ import melox.playback.PlaybackCommands
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.theme.MeloXDesktopTextFontFamily
+import melox.ui.screens.rememberPodcastEpisodePager
 import kotlin.math.floor
 
 @Composable
@@ -157,37 +158,25 @@ private fun DesktopPodcastGrid(podcasts: List<MeloXPodcast>, onOpen: (MeloXPodca
 @Composable
 internal fun MeloXDesktopPodcastDetail(client: NeteaseUniversalSearchClient, initial: MeloXPodcast, onBack: () -> Unit) = key(client, initial.id) {
     var podcast by remember { mutableStateOf(initial) }
-    var songs by remember { mutableStateOf<List<SearchSong>>(emptyList()) }
-    var offset by remember { mutableIntStateOf(0) }
-    var total by remember { mutableIntStateOf(initial.programCount) }
-    var hasMore by remember { mutableStateOf(false) }
     var ascending by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
     var operationError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<SearchSong?>(null) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
     val scope = rememberCoroutineScope()
     val playback by melox.player.AudioPlayer.state.collectAsState()
     val queue by PlaybackCommands.queue.collectAsState()
     val current = queue.songs.getOrNull(queue.index)?.id
-    suspend fun page(reset: Boolean) {
-        loading = true; error = null
-        try {
-            if (reset) { podcast = requireNotNull(client.podcastDetail(initial.id)); offset = 0; songs = emptyList() }
-            val page = client.podcastPrograms(initial.id, offset, 30, ascending)
-            songs = (songs + page.values.mapNotNull { it.playbackSong }).distinctBy { it.id }
-            offset += page.values.size; total = page.totalCount; hasMore = page.hasMore && page.values.isNotEmpty()
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: desktopString("ui.error.unknown") }
-        finally { loading = false }
-    }
-    LaunchedEffect(ascending, retry) { page(true) }
+    val pager = rememberPodcastEpisodePager(client, initial.id, pageSize = 30,
+        missingDetailIsError = true, defaultError = desktopString("ui.error.unknown")) { podcast = it }
+    val state = pager.state
+    val songs = remember(state.programs) { state.programs.mapNotNull { it.playbackSong }.distinctBy { it.id } }
+    val loading = state.loading
+    val error = state.error
+    LaunchedEffect(pager) { pager.reset(ascending) }
     DesktopPodcastText {
         MeloXDesktopCollectionDetail(kind = desktopString("ui.podcasts.podcast"), title = podcast.name, subtitle = podcast.host?.nickname,
-            metadata = desktopFormat("ui.desktop.podcasts.metadata", maxOf(total, podcast.programCount), podcast.subscriberCount.toString()),
+            metadata = desktopFormat("ui.desktop.podcasts.metadata", maxOf(state.total, podcast.programCount), podcast.subscriberCount.toString()),
             description = podcast.description, artworkUrl = podcast.artworkUrl, songs = emptyList(), hasSongs = songs.isNotEmpty(),
             loading = loading && songs.isEmpty(), error = if (songs.isEmpty()) error else null, playingId = current, isPlaying = playback.isPlaying,
             onBack = onBack, onPlayAll = { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } },
@@ -200,21 +189,29 @@ internal fun MeloXDesktopPodcastDetail(client: NeteaseUniversalSearchClient, ini
                     catch (failure: Exception) { operationError = failure.message ?: desktopString("ui.error.favorite_failed") }
                     finally { busy = false }
                 }
-            }, onRetry = { retry++ }, onSong = { PlaybackCommands.playQueue(songs, it.id) }, tag = "desktop-podcast-detail",
+            }, onRetry = pager::retry, onSong = { PlaybackCommands.playQueue(songs, it.id) }, tag = "desktop-podcast-detail",
             extraContent = {
                 item("episode-order") { Row(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(desktopString("ui.podcasts.episodes"), Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Box(Modifier.width(150.dp)) { DesktopSettingsPicker("", ascending, listOf(false to desktopString("ui.podcast.sort.newest"), true to desktopString("ui.podcast.sort.oldest")), "desktop-podcast-order") { ascending = it } }
+                    Box(Modifier.width(150.dp)) { DesktopSettingsPicker("", ascending, listOf(false to desktopString("ui.podcast.sort.newest"), true to desktopString("ui.podcast.sort.oldest")), "desktop-podcast-order") { next ->
+                        if (ascending != next) {
+                            ascending = next
+                            pager.reset(next)
+                        }
+                    } }
                 } }
                 itemsIndexed(songs, key = { _, it -> it.id }) { index, song ->
                     DesktopCollectionTrackRow(index + 1, song, song.id == current, playback.isPlaying, false,
                         { PlaybackCommands.playQueue(songs, song.id) }, { anchor = it; selected = song }, showsArtwork = true)
                     Spacer(Modifier.height(2.dp))
                 }
-                if (error != null) item("page-error") { Text(requireNotNull(error), color = MaterialTheme.colorScheme.error); DesktopDialogButton("ui.common.retry") { scope.launch { page(false) } } }
-                else if (hasMore && !loading) item("next-page") { LaunchedEffect(offset) { page(false) }; Spacer(Modifier.height(1.dp)) }
+                if (error != null && songs.isNotEmpty()) item("page-error") { Text(error, color = MaterialTheme.colorScheme.error); DesktopDialogButton("ui.common.retry") { pager.retry() } }
+                else if (state.hasMore && !loading && error == null) item("next-page") {
+                    LaunchedEffect(pager, state.offset) { pager.loadNext() }
+                    Spacer(Modifier.height(1.dp))
+                }
                 else if (loading) item("loading-more") { CircularProgressIndicator(Modifier.padding(18.dp).size(20.dp), strokeWidth = 2.dp) }
-                else if (songs.isEmpty()) item("empty") { Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) { Text(desktopString("ui.podcasts.no_episodes")) } }
+                else if (songs.isEmpty() && error == null) item("empty") { Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) { Text(desktopString("ui.podcasts.no_episodes")) } }
             })
     }
     selected?.let { MeloXDesktopSongMenu(it, { selected = null }, anchor) }

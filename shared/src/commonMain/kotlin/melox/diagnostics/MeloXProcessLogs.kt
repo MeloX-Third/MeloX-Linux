@@ -2,8 +2,11 @@ package melox.diagnostics
 
 /** Bounded current-process diagnostics. Credentials and signed URLs never enter the buffer. */
 object MeloXProcessLogs {
-    private const val Capacity = 400
-    private val entries = ArrayDeque<String>()
+    const val Capacity = 400
+    private const val MaxEntryChars = 4_000
+    private data class Entry(val text: String, val shortened: Boolean)
+    private val entries = ArrayDeque<Entry>()
+    private var discardedOlderEntries = false
     private val secrets = Regex("(?i)cookie|authorization|music_u|api[-_ ]?key|access[-_ ]?token|refresh[-_ ]?token|password|client[-_ ]?secret")
     private val urls = Regex("https?://[^\\s\\[\\]\\\"<>]+")
     val file: java.io.File by lazy { java.io.File(melox.platform.meloXDataDir(), "logs/melox-debug.log") }
@@ -18,11 +21,16 @@ object MeloXProcessLogs {
     }.replace(System.getProperty("user.home").orEmpty().takeIf(String::isNotBlank) ?: "\u0000", "~")
 
     fun append(level: String, tag: String, message: String): String {
-        val safe = redact(message).take(4000)
-        val entry = "${System.currentTimeMillis()} [$level $tag] $safe"
+        val redacted = redact(message)
+        val safe = redacted.take(MaxEntryChars).trimEnd { Character.isHighSurrogate(it) }
+        val label = redact("$level $tag").replace('\n', ' ').replace('\r', ' ').take(96)
+        val entry = "${System.currentTimeMillis()} [$label] $safe"
         synchronized(entries) {
-            while (entries.size >= Capacity) entries.removeFirst()
-            entries.addLast(entry)
+            while (entries.size >= Capacity) {
+                entries.removeFirst()
+                discardedOlderEntries = true
+            }
+            entries.addLast(Entry(entry, redacted.length > safe.length))
             try { disk.append(entry) } catch (error: Exception) {
                 // A read-only/full data directory must not turn a diagnostic into a playback failure.
                 if (!diskFailureReported) {
@@ -31,10 +39,28 @@ object MeloXProcessLogs {
                 }
             }
         }
-        return "[$level $tag] $safe"
+        return "[$label] $safe"
     }
 
-    fun snapshot(): List<String> = synchronized(entries) { entries.toList() }
+    fun snapshot(): List<String> = synchronized(entries) { entries.map { it.text } }
+
+    /** Copy only already-sanitized entries. Never access the rotating file or OS logs. */
+    internal fun reviewSnapshot(maxUtf8Bytes: Int): MeloXLogReview {
+        val (available, discarded) = synchronized(entries) { entries.toList() to discardedOlderEntries }
+        var size = 0
+        val newest = mutableListOf<Entry>()
+        for (entry in available.asReversed()) {
+            val next = entry.text.toByteArray(Charsets.UTF_8).size + 1
+            if (size + next > maxUtf8Bytes) break
+            newest.add(entry)
+            size += next
+        }
+        return MeloXLogReview(
+            entries = java.util.Collections.unmodifiableList(newest.asReversed().map { it.text }),
+            retainedEntries = available.size,
+            truncated = discarded || newest.size != available.size || newest.any(Entry::shortened),
+        )
+    }
 
     fun describe(error: Throwable): String {
         val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())

@@ -2,11 +2,15 @@ package melox.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -16,6 +20,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.swing.Swing
 import melox.MeloXBuildConfig
+import melox.diagnostics.MeloXLogDestinationExistsException
+import melox.diagnostics.MeloXLogExporter
+import melox.diagnostics.MeloXLogReview
+import melox.diagnostics.MeloXProcessLogs
 import melox.network.*
 import melox.update.DesktopReleaseChecker
 import melox.update.DesktopStableRelease
@@ -38,7 +46,8 @@ internal fun PinnedAboutSettings() {
     var source by remember { mutableStateOf(routing.selectedSource()) }
     var status by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var exportInfo by remember { mutableStateOf(false) }
+    var logReview by remember { mutableStateOf<MeloXLogReview?>(null) }
+    var logStatus by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var release by remember { mutableStateOf<DesktopStableRelease?>(null) }
     var dev by remember { mutableStateOf<JSONObject?>(null) }
@@ -143,25 +152,70 @@ internal fun PinnedAboutSettings() {
         SettingsActionButton(pinnedString("settings_about_$label"), Modifier.testTag("about-open-$label")) { browse(url) }
     }
     Spacer(Modifier.height(10.dp))
-    SettingsActionButton(pinnedString(if (exporting) "settings_about_exporting" else "settings_about_export"), Modifier.testTag("about-export-logs"), enabled = !exporting) { exportInfo = true }
-    if (exportInfo) MeloXGlassDialog(true, onDismiss = { exportInfo = false }, modifier = Modifier.testTag("about-log-export-info")) {
-        Text(pinnedString("settings_about_export_title"), style = MaterialTheme.typography.titleMedium)
-        Text(pinnedString("settings_about_export_body"), Modifier.padding(top = 8.dp), fontSize = 13.sp, lineHeight = 19.sp)
-        Text("${System.getProperty("os.name")} ${System.getProperty("os.version")} · ${System.getProperty("os.arch")}", Modifier.padding(top = 14.dp), fontSize = 13.sp)
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SettingsActionButton(pinnedString("action_cancel"), Modifier.weight(1f).testTag("about-export-cancel")) { exportInfo = false }
-            SettingsActionButton(pinnedString("settings_about_choose_location"), Modifier.weight(1f)) {
-                exportInfo = false; exporting = true
-                scope.launch {
-                    runCatching {
-                        val file = withContext(Dispatchers.Swing) {
-                            val chooser = javax.swing.JFileChooser().apply { selectedFile = java.io.File("MeloX-logs-${System.currentTimeMillis()}.txt") }
-                            if (chooser.showSaveDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+    logStatus?.let {
+        Text(it, Modifier.testTag("about-log-export-status").padding(top = 8.dp),
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f))
+    }
+    SettingsActionButton(
+        pinnedString(if (exporting) "settings_about_exporting" else "settings_about_log_review_action"),
+        Modifier.testTag("about-export-logs"),
+        enabled = !exporting,
+    ) {
+        logStatus = null
+        logReview = MeloXLogExporter.previewRecentLogs()
+    }
+    logReview?.let { reviewed ->
+        MeloXGlassDialog(true, onDismiss = { logReview = null }, modifier = Modifier.testTag("about-log-export-info")) {
+            Text(pinnedString("settings_about_log_review_title"), style = MaterialTheme.typography.titleMedium)
+            Text(pinnedString("settings_about_log_review_scope", MeloXProcessLogs.Capacity, MeloXLogExporter.PreviewBudgetBytes / 1024),
+                fontSize = 13.sp, lineHeight = 19.sp)
+            Text(pinnedString("settings_about_log_review_count", reviewed.entries.size, reviewed.retainedEntries),
+                Modifier.testTag("about-log-review-count"), fontSize = 13.sp)
+            if (reviewed.truncated) Text(pinnedString("settings_about_log_review_truncated"),
+                Modifier.testTag("about-log-review-truncated"), fontSize = 13.sp)
+            if (reviewed.entries.isEmpty()) Text(pinnedString("settings_about_log_review_empty"),
+                Modifier.testTag("about-log-review-empty"), fontSize = 13.sp)
+            else {
+                val scroll = rememberLazyListState(initialFirstVisibleItemIndex = reviewed.entries.lastIndex)
+                LazyColumn(
+                    Modifier.fillMaxWidth().height(212.dp).testTag("about-log-review-entries"),
+                    state = scroll,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                ) {
+                    items(reviewed.entries) { entry ->
+                        Text(entry, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsActionButton(pinnedString("action_cancel"), Modifier.weight(1f).testTag("about-export-cancel")) { logReview = null }
+                SettingsActionButton(pinnedString("settings_about_log_review_save"), Modifier.weight(1f).testTag("about-log-review-save")) {
+                    logReview = null
+                    exporting = true
+                    scope.launch {
+                        try {
+                            val selected = withContext(Dispatchers.Swing) {
+                                val chooser = javax.swing.JFileChooser().apply {
+                                    selectedFile = java.io.File("MeloX-logs-${System.currentTimeMillis()}.txt")
+                                }
+                                val window = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+                                if (chooser.showSaveDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+                            }
+                            if (selected != null) {
+                                val result = withContext(Dispatchers.IO) { MeloXLogExporter.exportReviewedLogs(selected, reviewed) }
+                                logStatus = pinnedString("settings_about_log_review_saved", result.lineCount)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: MeloXLogDestinationExistsException) {
+                            logStatus = pinnedString("settings_about_log_review_exists")
+                        } catch (_: Exception) {
+                            logStatus = pinnedString("settings_about_log_review_failed")
+                        } finally {
+                            exporting = false
                         }
-                        file?.let { target -> withContext(Dispatchers.IO) { melox.diagnostics.MeloXLogExporter.exportRecentLogs(target) } }
-                    }.onSuccess { it?.let { status = pinnedString("settings_about_exported", it.lineCount) } }
-                        .onFailure { status = it.message ?: pinnedString("settings_about_export_failed") }
-                    exporting = false
+                    }
                 }
             }
         }

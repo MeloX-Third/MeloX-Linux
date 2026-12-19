@@ -169,18 +169,13 @@ internal fun PodcastDetail(client: NeteaseUniversalSearchClient, initial: MeloXP
 private fun PodcastDetailContent(client: NeteaseUniversalSearchClient, initial: MeloXPodcast, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var podcast by remember(initial.id) { mutableStateOf(initial) }
-    var programs by remember(podcast.id) { mutableStateOf<List<MeloXPodcastProgram>>(emptyList()) }
-    var loading by remember(podcast.id) { mutableStateOf(true) }
-    var subscribing by remember(podcast.id) { mutableStateOf(false) }
-    var error by remember(podcast.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(podcast.id) {
-        runCatching {
-            client.podcastDetail(podcast.id)?.let { podcast = it }
-            client.podcastPrograms(podcast.id, limit = 100).values
-        }.onSuccess { programs = it }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "节目加载失败" }
-        loading = false
-    }
+    val pager = rememberPodcastEpisodePager(client, initial.id, pageSize = 50,
+        missingDetailIsError = false, defaultError = "节目加载失败") { podcast = it }
+    val state = pager.state
+    val programs = state.programs
+    var subscribing by remember(initial.id) { mutableStateOf(false) }
+    var operationError by remember(initial.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pager) { pager.reset(ascending = false) }
     Column(Modifier.fillMaxSize().testTag("podcast-detail").background(MeloXColors.pageBackground()).padding(top = 18.dp)) {
         MeloXIosTopBar(title = podcast.name, onBack = onBack)
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -191,8 +186,9 @@ private fun PodcastDetailContent(client: NeteaseUniversalSearchClient, initial: 
             }
             MeloXGlassButton(
                 onClick = {
+                    operationError = null
                     if (NeteaseSessionStore.readCookie().isBlank()) {
-                        error = "请先登录网易云音乐"
+                        operationError = "请先登录网易云音乐"
                         return@MeloXGlassButton
                     }
                     if (subscribing) return@MeloXGlassButton
@@ -201,7 +197,7 @@ private fun PodcastDetailContent(client: NeteaseUniversalSearchClient, initial: 
                     scope.launch {
                         runCatching { client.setPodcastSubscribed(podcast.id, desired) }
                             .onSuccess { podcast = podcast.copy(subscribed = desired) }
-                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "订阅失败" }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; operationError = it.message ?: "订阅失败" }
                         subscribing = false
                     }
                 },
@@ -211,10 +207,8 @@ private fun PodcastDetailContent(client: NeteaseUniversalSearchClient, initial: 
                 Text(if (podcast.subscribed) "已订阅" else "订阅")
             }
         }
-        when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MeloXColors.Primary) }
-            error != null -> Box(Modifier.fillMaxSize().testTag("podcast-detail-error"), contentAlignment = Alignment.Center) { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) }
-            else -> LazyColumn(contentPadding = PaddingValues(bottom = 140.dp)) {
+        operationError?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
+        LazyColumn(contentPadding = PaddingValues(bottom = 140.dp)) {
                 items(programs, key = { it.id }) { program ->
                     Row(
                         Modifier.fillMaxWidth().testTag("podcast-program-${program.id}").clickable(enabled = program.playbackSong != null) {
@@ -232,6 +226,23 @@ private fun PodcastDetailContent(client: NeteaseUniversalSearchClient, initial: 
                             Text(program.radioName, color = MeloXColors.pageOnSurfaceVariant(), fontSize = 13.sp)
                         }
                     }
+                }
+            if (state.loading) item("loading") {
+                Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MeloXColors.Primary)
+                }
+            } else if (state.error != null) item("error") {
+                Column(Modifier.fillMaxWidth().testTag("podcast-detail-error"),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(state.error, color = MaterialTheme.colorScheme.error)
+                    MeloXGlassButton(onClick = pager::retry) { Text("重试") }
+                }
+            } else if (state.hasMore) item("next-page") {
+                LaunchedEffect(pager, state.offset) { pager.loadNext() }
+                Box(Modifier.fillMaxWidth().height(1.dp))
+            } else if (programs.isEmpty()) item("empty") {
+                Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
+                    Text("暂无节目", color = MeloXColors.pageOnSurfaceVariant())
                 }
             }
         }
