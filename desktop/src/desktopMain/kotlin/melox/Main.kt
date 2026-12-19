@@ -74,6 +74,7 @@ fun main() {
             val showWindow: () -> Unit = { windowVisible = true; windowState.isMinimized = false; restoreRequest++ }
             val currentShow by rememberUpdatedState(showWindow)
             val currentQuit by rememberUpdatedState(quitApplication)
+            LaunchedEffect(Unit) { melox.platform.MeloXLinuxMediaSession.bind { currentShow() } }
             val closeToTray = melox.settings.MeloXSettingsRuntime.closeToTrayEnabled
             DisposableEffect(closeToTray) {
                 if (!closeToTray && !windowVisible) currentShow()

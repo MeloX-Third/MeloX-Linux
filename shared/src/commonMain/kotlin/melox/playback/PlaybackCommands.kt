@@ -25,6 +25,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,6 +90,10 @@ object PlaybackCommands {
 
     private val _queue = MutableStateFlow(PlaybackQueueSnapshot(emptyList(), -1))
     val queue: StateFlow<PlaybackQueueSnapshot> = _queue.asStateFlow()
+
+    /** A local discontinuity notification for the desktop OS bridge; contains no track identifiers. */
+    val systemMediaSeekEvents: Flow<Unit> = MeloXPlaybackEvents.flow
+        .filter { it.kind == MeloXPlaybackEvents.Kind.Seek }.map { Unit }
 
     internal fun publishQueue(player: MeloXDesktopPlayer) {
         val entries = player.entries()
@@ -801,6 +808,27 @@ class MeloXDesktopPlayer internal constructor(
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Pause)
         AudioPlayer.pause()
         cancelMix()
+        persistSnapshot()
+    }
+
+    /** Stop decoding without clearing the queue; a subsequent play resolves the selected item again. */
+    fun stop() {
+        if (melox.lan.MeloXLanRuntime.forwardGuestControl("pause")) return
+        actionRevision += 1
+        sampleOwnedClock()
+        pendingSeekMs = currentPosition
+        playWhenReady = false
+        generation += 1
+        resolveJob?.cancel()
+        cancelMix(); smartJob?.cancel(); smartQueue.reset()
+        autoplay.cancel()
+        resetFailureRecovery()
+        awaitingAutoplay = false
+        currentResolved = null
+        playingEntryId = null
+        if (items.getOrNull(currentMediaItemIndex) != null) prepare(resolveAudio = false)
+        else if (PlaybackCommands.playerController() == this) AudioPlayer.stop()
+        MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Pause)
         persistSnapshot()
     }
 
