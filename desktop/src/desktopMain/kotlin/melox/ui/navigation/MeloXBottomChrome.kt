@@ -173,7 +173,7 @@ fun MeloXBottomChrome(
                 val selectionTravelWidthPx = (tabBarMaxWidthPx - selectionEdgeInsetPx * 2f).coerceAtLeast(1f)
                 val tabCount = primaryTabs.size.coerceAtLeast(1)
                 val selectionSegmentPx = selectionTravelWidthPx / tabCount.toFloat()
-                val selectionWidth = (maxWidth - selectionEdgeInset * 2f) / tabCount.toFloat()
+                val selectionWidth = with(density) { selectionSegmentPx.toDp() }
                 val dropletHeight = (navHeight - 8.dp).coerceAtLeast(1.dp)
                 val dropletWidth = (selectionWidth * 1.15f + 2.dp)
                     .coerceAtMost(selectionWidth + 12.dp).coerceAtLeast(1.dp)
@@ -193,20 +193,17 @@ fun MeloXBottomChrome(
                         visibilityThreshold = 0.001f,
                         initialScale = 1f,
                         pressedScale = 78f / 56f,
-                        onTap = { position ->
+                        // Child tabs own taps and keyboard. Only an actual drag commits here.
+                        onDragStopped = {
                             if (currentProgress < 0.56f) {
-                                val index = ((position.x - currentSelectionEdgeInsetPx) / currentSelectionSegmentPx)
-                                    .toInt()
-                                    .coerceIn(0, tabCount - 1)
-                                currentOnSelect(currentPrimaryTabs[index])
-                            } else if (currentProgress >= 0.68f) {
-                                currentOnSelect(currentSelectedTab)
+                                val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
+                                animateToValue(target.toFloat())
+                                currentPrimaryTabs.getOrNull(target)?.let(currentOnSelect)
                             }
                         },
-                        onDragStopped = {
-                            val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
-                            animateToValue(target.toFloat())
-                            currentOnSelect(currentPrimaryTabs[target])
+                        onDragCancelled = {
+                            val prior = currentPrimaryTabs.indexOf(currentSelectedTab).coerceAtLeast(0)
+                            animateToValue(prior.toFloat())
                         },
                         onDrag = { _, dragAmount ->
                             updateValue(
@@ -239,7 +236,7 @@ fun MeloXBottomChrome(
                     Modifier
                         .fillMaxSize()
                         .then(dockHighlight.gestureModifier)
-                        .then(dampedDock.modifier),
+                        .then(if (dockExpanded && tabCount > 1) dampedDock.modifier else Modifier),
                 ) {
                     Box(
                         Modifier
@@ -427,14 +424,14 @@ private fun RowScope.RootTabButton(
             .weight(1f)
             .fillMaxHeight()
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .padding(horizontal = 4.dp, vertical = 4.dp)
             .then(
                 if (interactive) Modifier.clickable(
                     interactionSource = null,
                     indication = null,
                     onClick = onClick,
                 ) else Modifier,
-            ),
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
