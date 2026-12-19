@@ -545,6 +545,7 @@ fun SearchScreen(
                 providerSongs = visibleProviderSongs,
                 localSearchPager = pager,
                 media = media,
+                sourceFailures = unifiedFailures.map { "${it.source.displayName}：${it.message}" },
                 providerMedia = when (kind) {
                     MeloXSearchKind.Playlists -> providerPlaylists.map { melox.ui.desktop.DesktopSearchProviderMedia(it.id, it.title, it.creatorName.orEmpty(), it.artworkUrl) }
                     MeloXSearchKind.Albums -> providerAlbums.map { melox.ui.desktop.DesktopSearchProviderMedia(it.id, it.title, it.artists.joinToString(" / ") { artist -> artist.name }, it.artworkUrl, (it.trackCount ?: 0).toLong()) }

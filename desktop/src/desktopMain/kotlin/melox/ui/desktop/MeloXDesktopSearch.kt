@@ -65,6 +65,7 @@ internal fun MeloXDesktopSearchScaffold(
     onOpenMedia: (MeloXSearchMediaItem) -> Unit,
     onSongMenu: (SearchSong, IntOffset?) -> Unit,
     onRetry: () -> Unit,
+    sourceFailures: List<String> = emptyList(),
     providerMedia: List<DesktopSearchProviderMedia> = emptyList(),
     onOpenProviderMedia: (melox.music.model.MusicResourceId) -> Unit = {},
     localSearchPager: (@Composable () -> Unit)? = null,
@@ -88,6 +89,9 @@ internal fun MeloXDesktopSearchScaffold(
                 }
                 HorizontalDivider(thickness = .5.dp)
             }
+            if (sourceFailures.isNotEmpty()) Text(sourceFailures.joinToString("；"),
+                modifier = Modifier.fillMaxWidth().testTag("desktop-search-source-failures").padding(horizontal = 34.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             if (query.isNotEmpty()) {
                 DesktopSearchKindPicker(kinds.filter { it != MeloXSearchKind.Users }, kind, onKind)
                 HorizontalDivider(thickness = .5.dp)
