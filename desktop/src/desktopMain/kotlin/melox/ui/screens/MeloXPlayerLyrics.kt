@@ -526,7 +526,7 @@ private fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, snapshot
                 modifier = Modifier.testTag("lyric-share-select-all").clickable { selected = lines.indices.toSet() }.padding(8.dp))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            MeloXArtworkImage(track.artworkUrl, sourceColor, Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)))
+            MeloXPlaybackArtworkImage(track.nativeCoverId(), track.artworkUrl, sourceColor, Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)))
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(track.artistText, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .58f))

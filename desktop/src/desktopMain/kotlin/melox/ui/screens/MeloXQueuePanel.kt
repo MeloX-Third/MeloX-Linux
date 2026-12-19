@@ -111,7 +111,7 @@ internal fun QueuePage(sourceColor: Color, interactive: Boolean = true, modifier
                             }
                         }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MeloXArtworkImage(song.artworkUrl, sourceColor, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
+                        MeloXPlaybackArtworkImage(song.nativeCoverId(), song.artworkUrl, sourceColor, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
                         Column(Modifier.weight(1f)) {
                             Text(song.name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(song.artists, color = Color.White.copy(alpha = .58f), fontSize = 14.sp, maxLines = 1,

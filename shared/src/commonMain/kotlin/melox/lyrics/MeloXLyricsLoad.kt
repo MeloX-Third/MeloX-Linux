@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -65,6 +66,11 @@ class MeloXLyricsLoad(
     /** Collection belongs to the screen's media/language identity; cancellation suppresses stale upgrades. */
     fun observe(track: MusicTrack, registry: MusicProviderRegistry? = null,
         preference: MeloXLyricPreference = requestedLyricPreference()): Flow<LyricsDocument> = flow {
+        // The saved attachment is not an online cache entry: check it first every time.
+        downloadedPresentationLyrics(track)?.let {
+            emit(process(it, preference))
+            return@flow
+        }
         val key = key(track, registry, preference)
         val initial = load(key)
         requireCurrent(key)
@@ -92,7 +98,8 @@ class MeloXLyricsLoad(
 
     suspend fun load(track: MusicTrack, registry: MusicProviderRegistry? = null,
         preference: MeloXLyricPreference = requestedLyricPreference()): LyricsDocument {
-        return load(key(track, registry, preference))
+        return downloadedPresentationLyrics(track)?.let { process(it, preference) }
+            ?: load(key(track, registry, preference))
     }
 
     private suspend fun load(key: Key): LyricsDocument {
@@ -175,6 +182,21 @@ class MeloXLyricsLoad(
         throw cancelled
     } catch (_: Exception) {
         LyricsDocument(emptyList())
+    }
+
+    private suspend fun downloadedPresentationLyrics(track: MusicTrack): LyricsDocument? {
+        val source = track.id.source
+        if (source == MusicSource.Local) return null
+        if (source == MusicSource.Netease) {
+            val songId = track.id.value.toLongOrNull()?.takeIf { it > 0 && it.toString() == track.id.value }
+                ?: return null
+            val store = melox.download.MeloXDownloadStore.instance()
+            store.awaitLocalPresentationIndex()
+            withContext(Dispatchers.IO) { store.localLyrics(songId) }?.takeIf { it.lines.isNotEmpty() }
+                ?.let { return it }
+        }
+        // This platform’s provider store currently persists audio, not provider lyric attachments.
+        return null
     }
 
     companion object {

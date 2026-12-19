@@ -36,7 +36,8 @@ import melox.settings.MeloXSettingsPreferences
 import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXPlaybackArtworkImage
+import melox.ui.screens.nativeCoverId
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import melox.ui.navigation.meloXPlayerPullDown
 
@@ -75,7 +76,7 @@ internal fun MeloXDesktopNowPlaying(track: MusicTrack, onDismiss: () -> Unit, on
                 tween(if (MeloXSettingsRuntime.reduceMotion) 0 else 480), label = "desktop-artwork-playing")
             val shape = remember { ContinuousRoundedRectangle(11.dp) }
             Box(Modifier.fillMaxWidth().padding(top = geometry.artworkTop.dp), contentAlignment = Alignment.Center) {
-                MeloXArtworkImage(track.artworkUrl, Color.DarkGray, Modifier.size(geometry.artworkSize.dp)
+                MeloXPlaybackArtworkImage(track.nativeCoverId(), track.artworkUrl, Color.DarkGray, Modifier.size(geometry.artworkSize.dp)
                     .graphicsLayer { scaleX = artworkScale; scaleY = artworkScale }
                     .shadow(if (state.isPlaying) 26.dp else 14.dp, shape,
                         ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .34f else .18f),

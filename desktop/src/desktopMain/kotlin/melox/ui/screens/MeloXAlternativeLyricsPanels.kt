@@ -236,7 +236,7 @@ internal fun MeloXSkylineLyricsPanel(track: MusicTrack, modifier: Modifier = Mod
         Row(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             if (MeloXSettingsRuntime.skylineShowSongInfo) {
                 Column(Modifier.testTag("skyline-song-info").weight(.42f), verticalArrangement = Arrangement.Center) {
-                    MeloXArtworkImage(track.artworkUrl, Color.DarkGray, Modifier.size(132.dp).clip(RoundedCornerShape(20.dp)))
+                    MeloXPlaybackArtworkImage(track.nativeCoverId(), track.artworkUrl, Color.DarkGray, Modifier.size(132.dp).clip(RoundedCornerShape(20.dp)))
                     Text(track.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp))
                     Text(track.artistText, color = Color.White.copy(alpha = .52f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

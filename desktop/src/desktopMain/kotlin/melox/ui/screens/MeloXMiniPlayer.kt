@@ -167,13 +167,13 @@ fun MeloXMiniPlayer(
                 surfaceColor = bottomGlassSurfaceColor(), dark = bottomBarTone() > .5f)) {
             if (compact > .75f) {
                 Box(Modifier.fillMaxSize().testTag("mini-player-expand").clickable(onClick = onExpand), contentAlignment = Alignment.Center) {
-                    MiniArtwork(36.dp, track.artworkUrl, sharedElementModifier(sharedTransitionScope, animatedVisibilityScope, mediaId), corner = artworkCorner)
+                    MiniArtwork(36.dp, track.artworkUrl, sharedElementModifier(sharedTransitionScope, animatedVisibilityScope, mediaId), corner = artworkCorner, nativeCover = track.nativeCoverId())
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
                     Column(Modifier.fillMaxWidth().testTag("mini-player-expand").clickable(onClick = onExpand), horizontalAlignment = Alignment.CenterHorizontally) {
-                        MiniArtwork(40.dp, track.artworkUrl, sharedElementModifier(sharedTransitionScope, animatedVisibilityScope, mediaId), scale = sharedArtworkScale, corner = artworkCorner)
+                        MiniArtwork(40.dp, track.artworkUrl, sharedElementModifier(sharedTransitionScope, animatedVisibilityScope, mediaId), scale = sharedArtworkScale, corner = artworkCorner, nativeCover = track.nativeCoverId())
                         Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = titleFontSize, lineHeight = lineHeight, color = MeloXColors.pageOnSurface())
                         Text(track.artistText, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = artistFontSize, lineHeight = lineHeight, color = MeloXColors.pageOnSurface())
                     }
@@ -298,10 +298,11 @@ fun MeloXMiniPlayer(
                     ) {
                         MiniArtwork(
                             artworkSize,
-                            shown?.artworkUrl ?: track.artworkUrl,
+                            if (shown != null) shown.artworkUrl else track.artworkUrl,
                             sharedElementModifier(sharedTransitionScope, animatedVisibilityScope, mediaId),
                             scale = sharedArtworkScale,
                             corner = artworkCorner,
+                            nativeCover = if (shown != null) shown.nativeCoverId() else track.nativeCoverId(),
                         )
 
                         Column(
@@ -345,7 +346,7 @@ fun MeloXMiniPlayer(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(lerpDpF(10.dp, 8.dp, compact)),
                     ) {
-                        MiniArtwork(artworkSize, entry.artworkUrl)
+                        MiniArtwork(artworkSize, entry.artworkUrl, nativeCover = entry.nativeCoverId())
                         Column(Modifier.weight(1f).fillMaxHeight().wrapContentHeight(Alignment.CenterVertically)) {
                             Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = titleFontSize, lineHeight = lineHeight, fontWeight = FontWeight.SemiBold, color = MeloXColors.pageOnSurface())
                             Text(entry.artists, modifier = Modifier.height(15.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = artistFontSize, lineHeight = lineHeight, color = MeloXColors.pageOnSurface().copy(alpha = 0.64f))
@@ -489,11 +490,12 @@ private fun MiniArtwork(
     sharedModifier: Modifier = Modifier,
     scale: Float = 1f,
     corner: androidx.compose.ui.unit.Dp = 6.dp,
+    nativeCover: Long? = null,
 ) {
     val currentTrack by AudioPlayer.currentTrack.collectAsState()
     val sourceColor = MeloXColors.sourceColors[currentTrack?.id?.source?.storageValue] ?: MeloXColors.Primary
-    MeloXArtworkImage(
-        artworkUrl,
+    MeloXPlaybackArtworkImage(
+        nativeCover, artworkUrl,
         sourceColor,
         Modifier
             .requiredSize(size)

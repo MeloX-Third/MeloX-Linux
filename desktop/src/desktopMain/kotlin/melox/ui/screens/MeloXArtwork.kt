@@ -31,6 +31,26 @@ fun MeloXArtworkImage(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     browseThumbnail: Boolean = false,
+) = MeloXArtworkImageInternal(url, fallbackColor, modifier, contentDescription, browseThumbnail, null)
+
+@Composable
+internal fun MeloXPlaybackArtworkImage(
+    nativeCoverId: Long?, url: String?, fallbackColor: Color, modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) = MeloXArtworkImageInternal(url, fallbackColor, modifier, contentDescription, false, nativeCoverId)
+
+internal fun melox.music.model.MusicTrack.nativeCoverId(): Long? =
+    id.value.toLongOrNull()?.takeIf {
+        it > 0 && it.toString() == id.value && id.source == melox.music.model.MusicSource.Netease
+    }
+
+internal fun melox.model.SearchSong.nativeCoverId(): Long? =
+    providerTrack?.nativeCoverId() ?: id.takeIf { providerTrack == null && it > 0 }
+
+@Composable
+private fun MeloXArtworkImageInternal(
+    url: String?, fallbackColor: Color, modifier: Modifier, contentDescription: String?,
+    browseThumbnail: Boolean, nativeCoverId: Long?,
 ) {
     var measured by remember { mutableStateOf(IntSize.Zero) }
     val viewport = remember(measured) {
@@ -53,8 +73,30 @@ fun MeloXArtworkImage(
         melox.provider.jellyfin.JellyfinArtworkAccess.cacheKey(it, session) + "#crop=${viewport.width}x${viewport.height}" + (variant?.let { "#thumb=$it" } ?: "")
     } }
     val requestedViewport = viewport
-    val bitmap = rememberMeloXArtworkBitmap(cacheKey) {
+    val downloads = nativeCoverId?.let { melox.download.MeloXDownloadStore.instance() }
+    // Reading the index snapshot triggers a repaint after hydration/removal; the backing record
+    // lookup itself is O(1), even when the queue has many items.
+    val record = downloads?.let { store ->
+        if (store.downloads.isNotEmpty()) store.recordFor(requireNotNull(nativeCoverId)) else null
+    }?.takeIf { it.artworkFileName != null }
+    val offlineKey = record?.takeIf { viewport != IntSize.Zero }?.let {
+        "managed-cover:$nativeCoverId:${it.downloadedAt}:${it.byteCount}:${viewport.width}x${viewport.height}"
+    }
+    // During cold hydration don't start a network artwork request before knowing whether native media exists.
+    val combinedKey = if (downloads?.localIndexState?.loading == true) null
+        else offlineKey?.let { "$it|${cacheKey.orEmpty()}" } ?: cacheKey
+    val bitmap = rememberMeloXArtworkBitmap(combinedKey, cacheAllowed = offlineKey == null) {
         try {
+            if (offlineKey != null) {
+                val managed = downloads?.readPlaybackArtwork(requireNotNull(nativeCoverId))
+                if (managed != null) {
+                    val cover = runCatching {
+                        melox.ui.artwork.decodeMeloXArtwork(managed, requestedViewport.width, requestedViewport.height)
+                    }.getOrNull()
+                    if (cover != null) return@rememberMeloXArtworkBitmap cover
+                }
+            }
+            if (url.isNullOrBlank()) return@rememberMeloXArtworkBitmap null
             melox.network.readBrowseArtwork(checkNotNull(url), variant) { candidate ->
                 val connection = melox.provider.jellyfin.JellyfinArtworkAccess.openConnection(candidate, session).apply {
                     connectTimeout = 10_000
