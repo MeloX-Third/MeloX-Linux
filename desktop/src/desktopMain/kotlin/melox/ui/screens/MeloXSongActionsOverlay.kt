@@ -50,6 +50,7 @@ import melox.network.*
 import melox.playback.PlaybackCommands
 import melox.ui.foundation.*
 import melox.ui.navigation.MeloXBackHandler
+import melox.ui.navigation.localSongDetailsCopyText
 import melox.ui.navigation.songShareUrl
 import melox.ui.legal.pinnedString
 import melox.ui.theme.MeloXColors
@@ -313,14 +314,28 @@ private fun SongActionsContent(
                                     liked = desired
                                 }
                             }
-                            SongActionRow("系统分享", MeloXSymbol.Share, separator = true) {
-                                // Desktop clipboard is the available OS share transport; never invent a foreign provider URL.
-                                try {
-                                    val url = songShareUrl(song) ?: error("当前来源没有可分享的公开链接")
-                                    java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(
-                                        java.awt.datatransfer.StringSelection("${song.name} - ${song.artists}\n$url"), null)
-                                    message = "歌曲链接已复制，可粘贴到其他应用分享"
-                                } catch (failure: Exception) { message = failure.message ?: "系统分享失败" }
+                            if (track?.id?.source == MusicSource.Local) {
+                                val text = localSongDetailsCopyText(song)
+                                SongActionRow(melox.ui.desktop.desktopString("ui.song.copy_local_details"),
+                                    MeloXSymbol.Share, enabled = text != null, separator = true) {
+                                    try {
+                                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(
+                                            java.awt.datatransfer.StringSelection(requireNotNull(text)), null)
+                                        message = melox.ui.desktop.desktopString("ui.song.local_details_copied")
+                                    } catch (_: Exception) {
+                                        message = melox.ui.desktop.desktopString("ui.song.local_details_copy_failed")
+                                    }
+                                }
+                            } else {
+                                SongActionRow("系统分享", MeloXSymbol.Share, separator = true) {
+                                    // Desktop clipboard is the available OS share transport; never invent a foreign provider URL.
+                                    try {
+                                        val url = songShareUrl(song) ?: error("当前来源没有可分享的公开链接")
+                                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(
+                                            java.awt.datatransfer.StringSelection("${song.name} - ${song.artists}\n$url"), null)
+                                        message = "歌曲链接已复制，可粘贴到其他应用分享"
+                                    } catch (failure: Exception) { message = failure.message ?: "系统分享失败" }
+                                }
                             }
                             SongActionRow("发送给网易云好友", MeloXSymbol.Send, !busy && neteaseId != null, separator = true) {
                                 page = SongActionPage.ShareContacts
