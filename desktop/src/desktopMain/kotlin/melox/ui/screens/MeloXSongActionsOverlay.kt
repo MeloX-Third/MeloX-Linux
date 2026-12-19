@@ -395,9 +395,14 @@ private fun SongActionsContent(
                                     owned = listOf(created) + owned; page = SongActionPage.AddToPlaylist
                                     ops.addSongToPlaylist(neteaseId, created.id)
                                 } else {
-                                    val created = requireNotNull(playlistSync).createPlaylist(newName)
-                                    providerPlaylists = listOf(created) + providerPlaylists; page = SongActionPage.AddToPlaylist
-                                    requireNotNull(playlistWriter).addTrackToPlaylist(requireNotNull(track), created)
+                                    val local = playlistSync as? melox.provider.local.LocalProvider
+                                    if (local != null) {
+                                        local.createPlaylistWithTrack(newName, requireNotNull(track))
+                                    } else {
+                                        val created = requireNotNull(playlistSync).createPlaylist(newName)
+                                        providerPlaylists = listOf(created) + providerPlaylists; page = SongActionPage.AddToPlaylist
+                                        requireNotNull(playlistWriter).addTrackToPlaylist(requireNotNull(track), created)
+                                    }
                                 }
                                 onSourcePlaylistChanged?.invoke(); onDismiss()
                             }
