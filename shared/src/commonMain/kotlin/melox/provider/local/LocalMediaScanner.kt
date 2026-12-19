@@ -1,6 +1,8 @@
 package melox.provider.local
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import melox.platform.meloXDataDir
 import java.io.File
@@ -9,11 +11,13 @@ import java.security.MessageDigest
 class LocalMediaScanner(
     private val repository: LocalMusicRepository = LocalMusicRepository(),
 ) {
+    private val audioProbe = LocalAudioMetadataProbe()
     private val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma")
 
     /** Called only after the user accepts the picker in Local Library → Songs. */
     suspend fun importSelectedDirectory(directory: File): List<LocalTrackRecord> =
-        importSelectedLocalDirectory(directory, repository, { it.extension.lowercase() in audioExtensions }, ::scanFile)
+        importSelectedLocalDirectory(directory, repository, { it.extension.lowercase() in audioExtensions },
+            metadata = { file -> scanFile(file, probe = true) })
 
     suspend fun scanAll(): List<LocalTrackRecord> = withContext(Dispatchers.IO) {
         val savedRoots = repository.scanRoots()
@@ -27,7 +31,16 @@ class LocalMediaScanner(
             record.prepareRescanEvidence(previous[record.contentUri])
         }.map { record ->
             val preview = record.mergeScannedMetadata(previous[record.contentUri])
-            record.copy(durationMs = preview.durationMs.takeIf { it > 0L } ?: probeDurationMs(record))
+            val prior = previous[record.contentUri]
+            if (preview.durationMs > 0L && prior != null) record.copy(durationMs = preview.durationMs,
+                title = prior.title, artist = prior.artist, album = prior.album, mimeType = prior.mimeType)
+            else {
+                coroutineContext.ensureActive()
+                try { runInterruptible { scanFile(File(java.net.URI(record.contentUri)), probe = true) } }
+                catch (_: java.io.IOException) { null }
+            }?.takeIf { it.hasSameIndexedSnapshot(record) }?.copy(
+                    recognitionFingerprint = record.recognitionFingerprint,
+                ) ?: record
         }
         repository.transaction {
             val latest = repository.tracks()
@@ -44,35 +57,6 @@ class LocalMediaScanner(
     private fun defaultMusicDirectory(): File =
         File(meloXDataDir(), "music").takeIf(File::isDirectory) ?: File(System.getProperty("user.home"), "Music")
 
-    /** Read Duration from the bundled FFmpeg so desktop playback can show and seek real time. */
-    private fun probeDurationMs(record: LocalTrackRecord): Long {
-        val command = melox.player.FfmpegLocator.command()
-        if (command.isEmpty()) return 0L
-        val file = runCatching {
-            when {
-                record.contentUri.startsWith("file:", true) -> File(java.net.URI(record.contentUri))
-                record.contentUri.contains("://") -> null
-                else -> File(record.contentUri)
-            }
-        }.getOrNull()
-        if (file == null || !file.isFile) return 0L
-        return runCatching {
-            val process = ProcessBuilder(command + listOf("-hide_banner", "-i", file.absolutePath, "-t", "0.01", "-f", "null", "-"))
-                .redirectErrorStream(true)
-                .start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                return 0L
-            }
-            Regex("""Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)""").find(output)?.let { match ->
-                val (hours, minutes, seconds) = match.destructured
-                val totalMs = (hours.toLong() * 3600 + minutes.toLong() * 60) * 1000 + (seconds.toDouble() * 1000).toLong()
-                totalMs.takeIf { it > 0L }
-            } ?: 0L
-        }.getOrDefault(0L)
-    }
-
     private fun scanDirectory(directory: File): List<LocalTrackRecord> = buildList {
         val children = runCatching { directory.listFiles()?.toList() }.getOrNull().orEmpty()
         children.forEach { child ->
@@ -85,19 +69,21 @@ class LocalMediaScanner(
         }
     }
 
-    private fun scanFile(file: File): LocalTrackRecord {
+    private fun scanFile(file: File, probe: Boolean = false): LocalTrackRecord {
         val baseName = file.nameWithoutExtension
         val (artist, title) = splitFileName(baseName)
         val disk = localDiskStamp(file.toPath())
+        val audio = if (probe) audioProbe.read(file.toPath(), disk) else null
+        if (localDiskStamp(file.toPath()) != disk) throw java.io.IOException("Local file changed during scan")
         return LocalTrackRecord(
             fileKey = fileKey(file, disk),
             contentUri = file.toURI().toString(),
             displayName = file.name,
-            title = title,
-            artist = artist,
-            album = file.parentFile?.name.orEmpty(),
-            durationMs = 0L,
-            mimeType = "audio/${file.extension.lowercase()}",
+            title = audio?.title ?: title,
+            artist = audio?.artist ?: artist,
+            album = audio?.album ?: file.parentFile?.name.orEmpty(),
+            durationMs = audio?.durationMs ?: 0L,
+            mimeType = audio?.mimeType ?: "audio/${file.extension.lowercase()}",
             sizeBytes = disk.size,
             lastModifiedMs = disk.modifiedMs,
             fileObjectKey = disk.objectKey,

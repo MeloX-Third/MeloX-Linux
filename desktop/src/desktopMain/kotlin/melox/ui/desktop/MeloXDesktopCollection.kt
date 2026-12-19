@@ -379,7 +379,9 @@ internal fun DesktopCollectionTrackRow(index: Int, song: SearchSong, current: Bo
         }
         if (showsAlbumColumn && !showsArtwork) Text(song.album, Modifier.width(180.dp), fontSize = 12.sp, color = colors.onSurface.copy(alpha = .5f),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(desktopDuration(song.durationMs), Modifier.width(42.dp), fontSize = 12.sp, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+        val trackId = song.providerTrack?.id
+        val isLocal = trackId != null && trackId == melox.music.model.MusicResourceId(melox.music.model.MusicSource.Local, trackId.value)
+        Text(if (isLocal && song.durationMs <= 0) "—" else desktopDuration(song.durationMs), Modifier.width(42.dp), fontSize = 12.sp, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             textAlign = androidx.compose.ui.text.style.TextAlign.End, color = colors.onSurface.copy(alpha = .5f))
         Box(Modifier.alpha(if (hovered || current || MeloXPointerMode.touch) 1f else .16f)
             .onGloballyPositioned { val bounds = it.boundsInWindow(); menuAnchor = IntOffset(bounds.right.toInt(), bounds.bottom.toInt()) }) {
