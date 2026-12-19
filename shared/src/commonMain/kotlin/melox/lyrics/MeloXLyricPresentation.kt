@@ -196,8 +196,10 @@ object MeloXLyricPresentation {
     fun interludes(lines: List<LyricLine>): List<Interlude> = buildList {
         lines.forEachIndexed { index, line ->
             val previous = lines.getOrNull(index - 1)
-            val start = if (previous == null) 0L else max(previous.timeMs + (previous.durationMs ?: 0L),
-                previous.syllables.maxOfOrNull { it.endTimeMs } ?: previous.timeMs)
+            // An accompanying part is audible activity, not an instrumental gap.
+            val start = if (previous == null) 0L else maxOf(previous.timeMs.plusLyricDuration(previous.durationMs ?: 0L),
+                previous.syllables.maxOfOrNull { it.endTimeMs } ?: previous.timeMs,
+                previous.accompaniment.maxOfOrNull(LyricTimelineProcessor::accompanimentEndMs) ?: previous.timeMs)
             val end = (line.timeMs - 250L).coerceAtLeast(start)
             if (end - start >= 4_000L) add(Interlude(start, end, line.timeMs, index))
         }

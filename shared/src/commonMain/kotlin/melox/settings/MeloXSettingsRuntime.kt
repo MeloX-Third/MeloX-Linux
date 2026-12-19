@@ -124,6 +124,7 @@ object MeloXSettingsRuntime {
     var showLyricRomanization by mutableStateOf(true)
         internal set
     var lyricWordByWordEnabled by mutableStateOf(true)
+    var qqBracketBackingVocals by mutableStateOf(false)
         internal set
     var lyricPseudoTimingEnabled by mutableStateOf(false)
         internal set
@@ -480,6 +481,7 @@ object MeloXSettingsRuntime {
         lyricStrongBindingEnabled = prefs().getBoolean("experimental_lyric_strong_binding", false)
         showLyricRomanization = prefs().getBoolean("lyrics_romanization", false)
         lyricWordByWordEnabled = prefs().getBoolean("lyrics_word_by_word", true)
+        qqBracketBackingVocals = prefs().getBoolean("lyrics_qq_bracket_backing", false)
         lyricPseudoTimingEnabled = prefs().getBoolean("lyrics_pseudo_timing", false)
         lyricTapSeekEnabled = prefs().getBoolean("lyrics_tap_seek", true)
         lyricLongPressShareEnabled = prefs().getBoolean("lyrics_long_press_share", true)

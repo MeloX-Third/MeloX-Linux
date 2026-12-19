@@ -216,8 +216,13 @@ private fun LyricsPageContent(
             renderedPosition.longValue = anchorPosition + (System.nanoTime() - anchorNanos) / 1_000_000L
         }
     }
-    val document = remember(displayDocument, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
-        displayDocument?.let { if (MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
+    val bracketBacking = MeloXSettingsRuntime.qqBracketBackingVocals
+    val pseudoTiming = MeloXSettingsRuntime.lyricPseudoTimingEnabled
+    val document = remember(displayDocument, bracketBacking, pseudoTiming) {
+        displayDocument?.let { source ->
+            val display = if (bracketBacking) source.withParenthesizedBackingVocals() else source
+            if (pseudoTiming) display.withPseudoTiming() else display
+        }
     }
     val lines = document?.lines.orEmpty()
     val wordByWord = MeloXSettingsRuntime.lyricWordByWordEnabled
