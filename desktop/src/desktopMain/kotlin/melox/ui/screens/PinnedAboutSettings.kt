@@ -235,7 +235,7 @@ internal fun PinnedAboutSettings() {
 
 /** Bundled desktop notes. This path does not query GitHub, open a browser, or infer a release version. */
 @Composable
-private fun InstalledBuildNotes(installedRelease: String?, dismiss: () -> Unit) {
+internal fun InstalledBuildNotes(installedRelease: String?, dismiss: () -> Unit) {
     val title = pinnedString("desktop_build_notes_title")
     val owner = remember { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow }
     val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 2f)

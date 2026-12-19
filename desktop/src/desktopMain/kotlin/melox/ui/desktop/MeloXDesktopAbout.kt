@@ -30,6 +30,8 @@ internal fun MeloXDesktopAbout() {
     // platform label instead of slicing words out of a sentence.
     val commit = melox.MeloXBuildConfig.BUILD_COMMIT.substringBefore(' ').take(7)
     val scope = rememberCoroutineScope()
+    var showBuildNotes by remember { mutableStateOf(false) }
+    if (showBuildNotes) melox.ui.screens.InstalledBuildNotes(installedRelease) { showBuildNotes = false }
     var checking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, String>?>(null) }
     var releaseUrl by remember { mutableStateOf<String?>(null) }
@@ -45,6 +47,10 @@ internal fun MeloXDesktopAbout() {
             Text(if (installedRelease == null) "${pinnedString("desktop_update_unversioned")} ($commit)"
                 else desktopFormat("ui.desktop.about.version_build", installedRelease, commit), Modifier.padding(top = 10.dp), fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(desktopPlatformString("about_developer"), Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { showBuildNotes = true }, modifier = Modifier.testTag("desktop-about-build-notes"),
+                    contentPadding = PaddingValues(0.dp)) { Text(pinnedString("desktop_build_notes_title"), fontSize = 12.sp) }
+            }
             Spacer(Modifier.weight(1f))
             Text(String.format(desktopPlatformString("about_copyright"), java.time.Year.now().value), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(14.dp))
