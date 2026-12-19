@@ -54,6 +54,20 @@ class LocalProvider(
         playlistSummary(playlist)
     }
 
+    /** A song-menu action, unlike ordinary Library creation, persists a nonempty playlist in one write. */
+    suspend fun createPlaylistWithTrack(name: String, track: MusicTrack): melox.music.model.MusicPlaylistSummary =
+        withContext(Dispatchers.IO) {
+            require(name.isNotBlank()) { "歌单名称不能为空" }
+            require(track.id.source == source) { "只能将本地曲目添加到本地歌单" }
+            repository.transaction {
+                coroutineContext.ensureActive()
+                val rec = requireNotNull(repository.track(track.id.value)) { "本地文件未收录" }
+                val playlist = LocalPlaylist(java.util.UUID.randomUUID().toString(), name.trim(), listOf(rec.fileKey))
+                repository.savePlaylist(playlist)
+                playlistSummary(playlist)
+            }
+        }
+
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: melox.music.model.MusicPlaylistSummary) = withContext(Dispatchers.IO) {
         require(track.id.source == source) { "只能将本地曲目添加到本地歌单" }
         requireNotNull(repository.track(track.id.value)) { "本地文件未收录" }

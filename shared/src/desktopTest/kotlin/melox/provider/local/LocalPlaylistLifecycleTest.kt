@@ -73,6 +73,34 @@ class LocalPlaylistLifecycleTest {
         assertEquals(listOf("Same song", "Same song"), f.provider.playlistDetail(list, 1, 20).tracks.map { it.title })
     }
 
+    @Test fun createWithSelectedLocalSongWritesStableMembershipAndKeepsExistingLists() = fixture { f ->
+        val empty = f.provider.createPlaylist("Same name")
+        val selected = f.provider.searchSongs("Same song", 1, 20).items.single { it.id.value == "second" }
+        val originalBytes = f.media.map(File::readBytes)
+        val created = f.provider.createPlaylistWithTrack("  Same name  ", selected)
+        val reopened = LocalProvider(repository = LocalMusicRepository(f.prefs))
+        assertEquals(listOf(empty.id, created.id), reopened.writablePlaylists(1, 50).items.map { it.id })
+        assertEquals(emptyList(), reopened.playlistDetail(empty, 1, 20).tracks)
+        val detail = reopened.playlistDetail(created, 1, 20)
+        assertEquals("Same name", detail.summary.title)
+        assertEquals(1, detail.summary.trackCount)
+        assertEquals(listOf("second"), detail.tracks.map { it.id.value })
+        assertEquals(listOf("second"), f.repository.playlists().last().trackKeys)
+        f.media.zip(originalBytes).forEach { (file, bytes) -> assertContentEquals(bytes, file.readBytes()) }
+    }
+
+    @Test fun invalidOrStaleSelectionCannotLeaveAnEmptyCreatedList() = fixture { f ->
+        f.provider.createPlaylist("Keep this")
+        val available = f.provider.searchSongs("Same song", 1, 20).items.first()
+        val wrongSource = available.copy(id = MusicResourceId(MusicSource.Netease, available.id.value))
+        val absent = available.copy(id = MusicResourceId(MusicSource.Local, "not in the index"))
+        val before = f.prefs.getString("playlists", null)
+        assertFailsWith<IllegalArgumentException> { f.provider.createPlaylistWithTrack("   ", available) }
+        assertFailsWith<IllegalArgumentException> { f.provider.createPlaylistWithTrack("Foreign", wrongSource) }
+        assertFailsWith<IllegalArgumentException> { f.provider.createPlaylistWithTrack("Missing", absent) }
+        assertEquals(before, f.prefs.getString("playlists", null))
+    }
+
     private fun fixture(block: suspend (Fixture) -> Unit) = runBlocking<Unit> {
         val home = File(System.getProperty("user.home"))
         check(File(home, "isolated-l09-fixture.marker").isFile) { "A disposable home is required" }
