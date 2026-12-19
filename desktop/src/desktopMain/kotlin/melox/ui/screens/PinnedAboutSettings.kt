@@ -29,6 +29,7 @@ import melox.update.DesktopReleaseChecker
 import melox.update.DesktopStableRelease
 import melox.ui.legal.pinnedString
 import melox.ui.glass.MeloXGlassDialog
+import androidx.compose.ui.input.key.*
 import java.net.URI
 import okhttp3.Request
 import org.json.JSONObject
@@ -84,6 +85,12 @@ internal fun PinnedAboutSettings() {
         }
     }
     Spacer(Modifier.height(14.dp))
+    var showBuildNotes by remember { mutableStateOf(false) }
+    SettingsActionButton(pinnedString("desktop_build_notes_title"), Modifier.testTag("about-open-build-notes")) {
+        showBuildNotes = true
+    }
+    if (showBuildNotes) InstalledBuildNotes(installedRelease) { showBuildNotes = false }
+    Spacer(Modifier.height(10.dp))
     Text(pinnedString("desktop_update_manual_note"), Modifier.padding(horizontal = 6.dp),
         fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
     Spacer(Modifier.height(20.dp))
@@ -221,6 +228,39 @@ internal fun PinnedAboutSettings() {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Bundled desktop notes. This path does not query GitHub, open a browser, or infer a release version. */
+@Composable
+private fun InstalledBuildNotes(installedRelease: String?, dismiss: () -> Unit) {
+    val title = pinnedString("desktop_build_notes_title")
+    val owner = remember { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow }
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    androidx.compose.ui.window.DialogWindow(
+        onCloseRequest = dismiss, title = title, resizable = true,
+        state = androidx.compose.ui.window.rememberDialogState(width = 416.dp, height = (354 * scale).coerceAtMost(620f).dp),
+        onPreviewKeyEvent = {
+            if (it.key == Key.Escape && it.type == KeyEventType.KeyUp) { dismiss(); true } else false
+        },
+    ) {
+        LaunchedEffect(owner) { if (owner != null) window.setLocationRelativeTo(owner) }
+        androidx.compose.material3.Surface(Modifier.fillMaxSize().testTag("about-build-notes")) {
+            Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(if (installedRelease == null) pinnedString("desktop_update_unversioned")
+                    else pinnedString("desktop_update_version", installedRelease),
+                    Modifier.testTag("about-build-notes-version"), style = MaterialTheme.typography.labelLarge)
+                LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("about-build-notes-list"),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    items(listOf("downloads", "player", "search", "local"), key = { it }) { id ->
+                        Text(pinnedString("desktop_build_notes_" + id),
+                            Modifier.testTag("about-build-note-" + id), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                SettingsActionButton(pinnedString("desktop_build_notes_done"), Modifier.fillMaxWidth().testTag("about-build-notes-close"), onClick = dismiss)
             }
         }
     }
