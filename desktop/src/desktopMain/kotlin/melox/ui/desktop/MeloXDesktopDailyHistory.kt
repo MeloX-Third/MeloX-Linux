@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import melox.account.NeteaseSessionStore
 import melox.dailyhistory.DailyHistoryCapture
 import melox.dailyhistory.DailyHistoryStore
@@ -17,6 +19,7 @@ import melox.dailyhistory.MeloXDailyClock
 import melox.dailyhistory.openAndArchiveDailyRecommendations
 import melox.model.SearchSong
 import melox.playback.PlaybackCommands
+import melox.ui.player.LocalMeloXWindowForeground
 
 internal data class DesktopDailyHistoryAccount(val key: String, val signedIn: Boolean)
 internal val LocalDailyHistoryDate = compositionLocalOf<() -> java.time.LocalDate> { MeloXDailyClock::today }
@@ -41,41 +44,73 @@ internal suspend fun openDesktopDailyRecommendations(display: (List<SearchSong>)
 
 @Composable
 internal fun MeloXDesktopDailyHistory(onBack: () -> Unit) {
-    val viewer = LocalDailyHistoryAccount.current ?: run {
-        val session = melox.account.rememberNeteaseSessionStore()
-        DesktopDailyHistoryAccount(DailyHistoryStore.accountKey(session.cookie), session.isLoggedIn)
+    val generation = NeteaseSessionStore.revision.collectAsState().value
+    val viewer = LocalDailyHistoryAccount.current ?: remember(generation) {
+        // Resolve the account and its epoch from the same committed session revision.
+        val cookie = NeteaseSessionStore.readCookie()
+        DesktopDailyHistoryAccount(DailyHistoryStore.accountKey(cookie), cookie.isNotBlank())
     }
     val currentDate = LocalDailyHistoryDate.current
-    val today = currentDate()
+    var today by remember { mutableStateOf(currentDate()) }
     val account = viewer.key
-    var dates by remember(account) { mutableStateOf<List<String>>(emptyList()) }
+    var dates by remember(account, generation) { mutableStateOf<List<String>>(emptyList()) }
     var selected by remember(account) { mutableStateOf<String?>(today.toString()) }
     var detailOpen by remember(account) { mutableStateOf(false) }
     var month by remember(account) { mutableStateOf(java.time.YearMonth.from(today)) }
-    var songs by remember(account, selected) { mutableStateOf<List<SearchSong>>(emptyList()) }
-    var loading by remember(account, selected) { mutableStateOf(true) }
-    var error by remember(account, selected) { mutableStateOf<String?>(null) }
-    var retry by remember { mutableIntStateOf(0) }
+    var songs by remember(account, generation, selected) { mutableStateOf<List<SearchSong>>(emptyList()) }
+    var loading by remember(account, generation, selected) { mutableStateOf(true) }
+    var reading by remember(account, generation, selected) { mutableStateOf(true) }
+    var error by remember(account, generation, selected) { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+
+    fun refreshArchive() {
+        today = currentDate()
+        refresh++
+    }
+
+    // Main already combines focus, visibility and minimization. Losing focus
+    // never schedules a read; regaining it refreshes only this visible archive.
+    val foreground = LocalMeloXWindowForeground.current
+    var wasForeground by remember { mutableStateOf(foreground) }
+    LaunchedEffect(foreground) {
+        if (foreground && !wasForeground) refreshArchive()
+        wasForeground = foreground
+    }
+
     melox.ui.navigation.MeloXBackHandler(enabled = detailOpen) { detailOpen = false }
     val queue by PlaybackCommands.queue.collectAsState()
     val playback by melox.player.AudioPlayer.state.collectAsState()
-    LaunchedEffect(account, selected, retry) {
-        songs = emptyList()
+    val requestedDate = selected
+    LaunchedEffect(account, generation, requestedDate, refresh) {
+        val expectedGeneration = generation
+        val date = requestedDate
+        val store = DailyHistoryStore.instance
+        reading = true
         error = null
-        val date = selected
-        loading = true
         try {
-            dates = DailyHistoryStore.instance.listDates(account)
-            if (date != null && date in dates) {
-                val entry = DailyHistoryStore.instance.read(account, date)
-                songs = entry?.songs.orEmpty()
-                if (entry == null) error = desktopPlatformString("daily-history-unreadable")
-            } else {
-                detailOpen = false
+            val latestDates = store.listDates(account)
+            val hasDate = date != null && date in latestDates
+            val entry = if (hasDate) store.read(account, date) else null
+            coroutineContext.ensureActive()
+            if (NeteaseSessionStore.revision.value != expectedGeneration) return@LaunchedEffect
+            dates = latestDates
+            songs = entry?.songs.orEmpty()
+            if (hasDate && entry == null) error = desktopPlatformString("daily-history-unreadable")
+            // A missing archive is an empty local result, not a navigation event.
+            // Keep both calendar/selection and any open detail on this account.
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            coroutineContext.ensureActive()
+            if (NeteaseSessionStore.revision.value == expectedGeneration) {
+                error = desktopPlatformString("daily-history-unreadable")
             }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: desktopPlatformString("daily-history-unreadable") }
-        finally { loading = false }
+        } finally {
+            if (coroutineContext.isActive && NeteaseSessionStore.revision.value == expectedGeneration) {
+                loading = false
+                reading = false
+            }
+        }
     }
     if (detailOpen && selected != null) {
         MeloXDesktopCollectionDetail(
@@ -86,7 +121,7 @@ internal fun MeloXDesktopDailyHistory(onBack: () -> Unit) {
             onBack = { detailOpen = false },
             onPlayAll = { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } },
             onShuffle = { songs.shuffled().let { shuffled -> shuffled.firstOrNull()?.let { PlaybackCommands.playQueue(shuffled, it.id) } } },
-            onRetry = { retry++ }, onSong = { PlaybackCommands.playQueue(songs, it.id) },
+            onRetry = ::refreshArchive, onSong = { PlaybackCommands.playQueue(songs, it.id) },
             tag = "desktop-daily-history-detail")
         return
     }
@@ -94,7 +129,12 @@ internal fun MeloXDesktopDailyHistory(onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().background(melox.ui.theme.MeloXColors.pageBackground())
         .desktopPromotedDragScroll(scroll).testTag("desktop-daily-history"),
         state = scroll, contentPadding = PaddingValues(34.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { DesktopDialogButton("ui.common.back", onClick = onBack) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DesktopDialogButton("ui.common.back", onClick = onBack)
+                DesktopDialogButton("ui.common.refresh", enabled = !reading, tag = "daily-history-refresh", onClick = ::refreshArchive)
+            }
+        }
         item {
             Text(desktopPlatformString("daily-history"), style = MaterialTheme.typography.headlineLarge)
             Text(desktopPlatformString("daily-history-retention"), Modifier.testTag("daily-history-retention"))
@@ -108,6 +148,7 @@ internal fun MeloXDesktopDailyHistory(onBack: () -> Unit) {
                 selected = MeloXDailyClock.selectionForMonth(it, selected, today = today, dates = dates)
             }, onDate = { selected = it }, onToday = {
                 val now = currentDate()
+                today = now
                 month = java.time.YearMonth.from(now)
                 selected = now.toString()
             })
@@ -116,7 +157,7 @@ internal fun MeloXDesktopDailyHistory(onBack: () -> Unit) {
             loading -> item { CircularProgressIndicator() }
             error != null -> item {
                 Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                DesktopDialogButton("ui.common.retry", onClick = { retry++ })
+                DesktopDialogButton("ui.common.retry", onClick = ::refreshArchive)
             }
             dates.isEmpty() -> item { Text(desktopPlatformString("daily-history-empty"), Modifier.testTag("daily-history-empty")) }
             selected != null && selected !in dates -> item {
