@@ -32,8 +32,6 @@ import kotlinx.coroutines.launch
 import melox.account.NeteaseSessionStore
 import melox.network.MeloXMessageContact
 import melox.network.MeloXPrivateMessage
-import melox.network.NeteaseMusicOperationsClient
-import melox.network.NeteaseSearchClient
 import melox.ui.foundation.MeloXIosListRow
 import melox.ui.foundation.MeloXIosTopBar
 import melox.ui.foundation.MeloXSymbol
@@ -55,6 +53,7 @@ fun MessagesScreen(onBack: (() -> Unit)? = null, onLogin: (() -> Unit)? = null) 
 private fun CompactSessionMessages(revision: Long, onBack: (() -> Unit)?, onLogin: (() -> Unit)?) {
     val binding = remember(revision) { melox.account.NeteaseMessageSession.capture(revision) }
     val loggedIn = remember(revision) { NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie()) }
+    val ops = melox.ui.desktop.rememberMessageGateway(binding)
     var contacts by remember { mutableStateOf<List<MeloXMessageContact>>(emptyList()) }
     var selected by remember { mutableStateOf<MeloXMessageContact?>(null) }
     var loading by remember { mutableStateOf(loggedIn) }
@@ -63,8 +62,7 @@ private fun CompactSessionMessages(revision: Long, onBack: (() -> Unit)?, onLogi
         contacts = emptyList(); selected = null; error = null; loading = loggedIn
         if (!loggedIn) return@LaunchedEffect
         runCatching {
-            val profile = NeteaseSearchClient(cookieProvider = binding::credentialForRequest).accountProfile()
-            NeteaseMusicOperationsClient(cookieProvider = binding::credentialForRequest).messageContacts(profile.userId)
+            ops.inbox(false).second
         }.onSuccess { binding.requireCurrent(); contacts = it }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "私信加载失败" }
         loading = false
@@ -102,20 +100,19 @@ private fun CompactSessionMessages(revision: Long, onBack: (() -> Unit)?, onLogi
             }
         }
     }
-    melox.ui.navigation.MeloXDetailOverlay(open, { selected = null }) { contact -> androidx.compose.runtime.key(contact.id) { MessageThread(contact, binding, onBack = { selected = null }) } }
+    melox.ui.navigation.MeloXDetailOverlay(open, { selected = null }) { contact -> androidx.compose.runtime.key(contact.id) { MessageThread(contact, binding, ops, onBack = { selected = null }) } }
     }
 }
 
 @Composable
-private fun MessageThread(contact: MeloXMessageContact, binding: melox.account.NeteaseMessageSession, onBack: () -> Unit, desktop: Boolean = false) {
-    val ops = remember(binding) { NeteaseMusicOperationsClient(cookieProvider = binding::credentialForRequest) }
+private fun MessageThread(contact: MeloXMessageContact, binding: melox.account.NeteaseMessageSession, ops: melox.ui.desktop.DesktopMessageGateway, onBack: () -> Unit, desktop: Boolean = false) {
     val scope = rememberCoroutineScope()
     var history by remember(contact.id) { mutableStateOf<List<MeloXPrivateMessage>>(emptyList()) }
     var draft by remember(contact.id) { mutableStateOf("") }
     var sending by remember(contact.id) { mutableStateOf(false) }
     var error by remember(contact.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(contact.id) {
-        runCatching { ops.privateMessageHistory(contact.id) }
+        runCatching { ops.history(contact.id) }
             .onSuccess { binding.requireCurrent(); history = it }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "会话加载失败" }
     }
@@ -154,11 +151,11 @@ private fun MessageThread(contact: MeloXMessageContact, binding: melox.account.N
                     scope.launch {
                         try {
                             binding.requireCurrent()
-                            ops.sendPrivateText(text, contact.id)
+                            ops.send(text, contact.id)
                             binding.requireCurrent()
                             draft = ""
                             error = null
-                            try { history = ops.privateMessageHistory(contact.id).also { binding.requireCurrent() } }
+                            try { history = ops.history(contact.id).also { binding.requireCurrent() } }
                             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                             catch (_: Exception) { error = "消息已发送，会话暂未刷新" }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }

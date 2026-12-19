@@ -25,12 +25,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import melox.account.NeteaseSessionStore
-import melox.account.rememberNeteaseSessionStore
 import melox.network.MeloXMessageContact
 import melox.network.MeloXPrivateMessage
 import melox.network.MeloXPrivateMessageResource
 import melox.network.MeloXPrivateMessageResourceKind
-import melox.network.NeteaseMusicOperationsClient
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.navigation.MeloXCollectionLaunchBus
@@ -52,10 +50,9 @@ internal fun MeloXDesktopMessages(onLogin: () -> Unit) {
 
 @Composable
 private fun SessionDesktopMessages(revision: Long, onLogin: () -> Unit) {
-    val session = rememberNeteaseSessionStore()
     val binding = remember(revision) { melox.account.NeteaseMessageSession.capture(revision) }
     val loggedIn = remember(revision) { NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie()) }
-    val ops = remember(binding) { NeteaseMusicOperationsClient(cookieProvider = binding::credentialForRequest) }
+    val ops = rememberMessageGateway(binding)
     val scope = rememberCoroutineScope()
     val conversationsScroll = rememberLazyListState()
     var conversations by remember(revision) { mutableStateOf<List<MeloXMessageContact>>(emptyList()) }
@@ -63,18 +60,21 @@ private fun SessionDesktopMessages(revision: Long, onLogin: () -> Unit) {
     var phase by remember(revision) { mutableStateOf(DesktopMessagePhase.Loading) }
     var error by remember(revision) { mutableStateOf<String?>(null) }
     var composing by remember { mutableStateOf(false) }
-    val userId = session.profile?.userId ?: 0L
+    var userId by remember { mutableStateOf(0L) }
 
     suspend fun load() {
         if (!loggedIn) { conversations = emptyList(); phase = DesktopMessagePhase.Loaded; return }
         phase = DesktopMessagePhase.Loading; error = null
         try {
-            conversations = ops.privateMessageConversations(userId).also { binding.requireCurrent() }
+            val (owner, contacts) = ops.inbox(true)
+            binding.requireCurrent()
+            userId = owner
+            conversations = contacts
             phase = DesktopMessagePhase.Loaded
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: desktopString("ui.desktop.messages.load_failed"); phase = DesktopMessagePhase.Failed }
     }
-    LaunchedEffect(revision, loggedIn, userId) { load() }
+    LaunchedEffect(revision, loggedIn) { load() }
     CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily,
         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)) {
         if (!loggedIn) {
@@ -167,7 +167,7 @@ private fun DesktopConversationRow(contact: MeloXMessageContact, active: Boolean
 }
 
 @Composable
-private fun DesktopConversationPane(contact: MeloXMessageContact, userId: Long, ops: NeteaseMusicOperationsClient, onBack: () -> Unit) {
+private fun DesktopConversationPane(contact: MeloXMessageContact, userId: Long, ops: DesktopMessageGateway, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var messages by remember(contact.id) { mutableStateOf<List<MeloXPrivateMessage>>(emptyList()) }
     var draft by remember(contact.id) { mutableStateOf("") }
@@ -177,7 +177,7 @@ private fun DesktopConversationPane(contact: MeloXMessageContact, userId: Long, 
     val listState = rememberLazyListState()
     suspend fun load() {
         loading = true; error = null
-        try { messages = ops.privateMessageHistory(contact.id); loading = false }
+        try { messages = ops.history(contact.id); loading = false }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: desktopString("ui.desktop.messages.conversation_failed"); loading = false }
     }
@@ -188,7 +188,7 @@ private fun DesktopConversationPane(contact: MeloXMessageContact, userId: Long, 
         if (text.isEmpty() || sending) return
         sending = true; error = null
         scope.launch {
-            try { ops.sendPrivateText(text, contact.id); draft = ""; load() }
+            try { ops.send(text, contact.id); draft = ""; load() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { error = failure.message ?: desktopString("ui.messages.send_failed") }
             finally { sending = false }
