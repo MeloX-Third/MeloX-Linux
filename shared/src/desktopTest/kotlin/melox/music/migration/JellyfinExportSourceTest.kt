@@ -33,7 +33,7 @@ class JellyfinMigrationFixture(val size:Int=51) {
                 for(i in offset until minOf(offset+50,size)) {
                     val key=when {i==size-1->"missing"; i==size-2->"0"; else->i.toString()}
                     rows.put(JSONObject().put("Id","private-source-$key").put("Name","Song $key")
-                        .put("AlbumArtist","Fixture artist").put("RunTimeTicks",400_000_000L)
+                        .put("PlaylistItemId","fixture-membership-$i").put("AlbumArtist","Fixture artist").put("RunTimeTicks",400_000_000L)
                         .put("ProviderIds",JSONObject().put("ISRC",if(i==0) "usabc2000001" else "bad")))
                 }
                 if(badCount && offset>0) size-1 else size
@@ -41,7 +41,7 @@ class JellyfinMigrationFixture(val size:Int=51) {
             else -> error("unexpected offline request")
         }
         Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("Fixture")
-            .body(JSONObject().put("TotalRecordCount",total).put("Items",rows).toString().toResponseBody("application/json".toMediaType())).build()
+            .body(JSONObject().put("StartIndex",offset).put("TotalRecordCount",total).put("Items",rows).toString().toResponseBody("application/json".toMediaType())).build()
     }.build()
     val destination=object:PrivatePlaylistDestination {
         override fun identity()="target-fixture"

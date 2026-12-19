@@ -17,7 +17,7 @@ internal fun DesktopPlaylistImport(transfer: DesktopPlaylistTransfer = remember 
     val revisions = transfer.sourceRevisions.mapValues { (_, flow) -> flow.collectAsState().value }
     PlaylistTransferContent(
         transfer.sources, { it.displayName }, { it.storageValue }, { it.title },
-        transfer::lists, transfer::preview, transfer::confirm,
+        transfer::lists, transfer::previewReview, transfer::confirm,
         observedRevisions = revisions, currentRevision = transfer::sourceRevision,
     )
 }
@@ -26,7 +26,7 @@ internal fun DesktopPlaylistImport(transfer: DesktopPlaylistTransfer = remember 
 @Composable
 internal fun <S : Any, P : Any> PlaylistTransferContent(
     sources: List<S>, sourceTitle: (S) -> String, sourceId: (S) -> String, listTitle: (P) -> String,
-    load: suspend (S) -> List<P>, prepare: suspend (S, P) -> LocalTransferPlan,
+    load: suspend (S) -> List<P>, prepare: suspend (S, P) -> DesktopTransferReview,
     write: suspend (LocalTransferPlan) -> Unit,
     observedRevisions: Map<S, Long> = emptyMap(),
     currentRevision: (S) -> Long = { observedRevisions[it] ?: 0L },
@@ -39,7 +39,7 @@ internal fun <S : Any, P : Any> PlaylistTransferContent(
     var sourceRevision by remember { mutableLongStateOf(0L) }
     var lists by remember { mutableStateOf(emptyList<P>()) }
     var listPage by remember { mutableIntStateOf(0) }
-    var preview by remember { mutableStateOf<LocalTransferPlan?>(null) }
+    var preview by remember { mutableStateOf<DesktopTransferReview?>(null) }
     var previewTicket by remember { mutableStateOf<TransferReadEpoch.Ticket<S>?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -79,6 +79,8 @@ internal fun <S : Any, P : Any> PlaylistTransferContent(
                 if (canPublish(ticket)) publish(result, ticket)
             } catch (e: CancellationException) {
                 throw e
+            } catch (proof: PlaylistReadProofException) {
+                if (canPublish(ticket)) message = proof.message.orEmpty()
             } catch (_: Exception) {
                 if (canPublish(ticket)) message = "读取失败。请确认音源已登录、连接正常后重试。"
             } finally {
@@ -131,14 +133,18 @@ internal fun <S : Any, P : Any> PlaylistTransferContent(
         if (busy) TextButton(onClick = {
             invalidateRead()
             message = "已取消，未写入。"
-        }) { Text("取消读取") }
-        preview?.let { plan ->
-            Text("${plan.name}：${plan.rows.size} 首；已匹配 ${plan.matched} 首，未匹配 ${plan.rows.size-plan.matched} 首。")
-            plan.rows.drop(page * 10).take(10).forEach { row ->
+        }, modifier = Modifier.testTag("transfer-cancel-read")) { Text("取消读取") }
+        preview?.let { review ->
+            val plan = review.verifiedPlan
+            Text("${review.name}：${review.rows.size} 首；已匹配 ${review.matched} 首，未匹配 ${review.rows.size-review.matched} 首。",
+                Modifier.testTag("transfer-preview-result"))
+            if (plan == null) Text("只读预览：无法确认已读取整张歌单。不能保存这份预览。",
+                Modifier.testTag("transfer-preview-unverified"))
+            review.rows.drop(page * 10).take(10).forEach { row ->
                 Text((if (row.local != null) "已匹配 " else "未匹配 ") + row.original.title + " · " + row.original.artist)
             }
-            if (plan.rows.size > 10) TransferPager(page, plan.rows.size, 10) { page = it }
-            if (!finished) {
+            if (review.rows.size > 10) TransferPager(page, review.rows.size, 10) { page = it }
+            if (!finished && plan != null) {
                 Button(enabled = !busy && !saving && plan.matched > 0 && previewTicket?.let(::canPublish) == true,
                     modifier = Modifier.testTag("transfer-confirm"), onClick = {
                     val ticket = previewTicket ?: return@Button
@@ -158,13 +164,13 @@ internal fun <S : Any, P : Any> PlaylistTransferContent(
                         finally { saving = false }
                     }
                 }) { Text(if (saving) "正在保存…" else "确认新建本地歌单（${plan.matched} 首）") }
-                TextButton(enabled = !saving, modifier = Modifier.testTag("transfer-cancel"), onClick = {
-                    invalidateRead()
-                    message = "已取消，未写入。"
-                }) { Text("取消，不写入") }
             }
+            if (!finished) TextButton(enabled = !saving, modifier = Modifier.testTag("transfer-cancel"), onClick = {
+                invalidateRead()
+                message = "已取消，未写入。"
+            }) { Text("取消，不写入") }
         }
-        if (message.isNotEmpty()) Text(message)
+        if (message.isNotEmpty()) Text(message, Modifier.testTag("transfer-read-feedback"))
     }
 }
 

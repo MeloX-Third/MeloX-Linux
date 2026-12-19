@@ -72,7 +72,9 @@ class DesktopPlaylistTransfer(
         items.values.toList()
     }
 
-    internal suspend fun readTracks(source: MusicSource, list: MusicPlaylistSummary): List<TransferTrack> = withContext(Dispatchers.IO) {
+    private data class TrackRead(val tracks: List<TransferTrack>, val complete: Boolean)
+
+    private suspend fun inspectTracks(source: MusicSource, list: MusicPlaylistSummary): TrackRead = withContext(Dispatchers.IO) {
         require(source in sources && list.id.source == source)
         val guard = readGuard(source)
         if (source == MusicSource.Netease) {
@@ -81,40 +83,38 @@ class DesktopPlaylistTransfer(
             guard()
             check(detail.summary.id.toString() == list.id.value)
             check(detail.songs.size >= detail.summary.trackCount) { "音源未返回整张歌单，请稍后重试" }
-            detail.songs.map { TransferTrack(it.id.toString(), it.name, it.artists.substringBefore(" / "), it.durationMs, it.isrc) }
+            TrackRead(detail.songs.map { TransferTrack(it.id.toString(), it.name, it.artists.substringBefore(" / "), it.durationMs, it.isrc) }, true)
         } else {
             val provider = registry.require(source) as PlaylistCapability
-            buildList {
-                var page = 1
-                val seen = hashSetOf<List<MusicResourceId>>()
-                var declaredTotal: Long? = null
-                do {
-                    guard()
-                    val result = provider.playlistDetail(list, page++, 50)
-                    guard()
-                    require(result.summary.id == list.id && result.tracks.all { it.id.source == source })
-                    result.total?.let { current ->
-                        check(current >= 0L && (declaredTotal == null || declaredTotal == current)) { "歌单总数在读取期间变更" }
-                        declaredTotal = current
-                    }
-                    val ids = result.tracks.map { it.id }
-                    val more = result.total?.let { size.toLong() + ids.size < it } ?: (ids.size == 50)
-                    check(!more || (ids.isNotEmpty() && seen.add(ids))) { "曲目分页未前进" }
-                    result.tracks.forEach { add(TransferTrack(it.id.value, it.title, it.artists.firstOrNull()?.name.orEmpty(), it.durationMs, it.isrc)) }
-                    if (!more) {
-                        check(declaredTotal?.let { size.toLong() == it } != false) { "音源未返回整张歌单，请重试" }
-                        break
-                    }
-                } while (true)
+            val read = if (provider is PlaylistTransferCatalogCapability) {
+                verifiedTransferCatalog(list, provider, guard)
+            } else inspectLegacyTransferCatalog(list, legacyTransferEnd(source), guard) { page, size ->
+                val result = provider.playlistDetail(list, page, size)
+                LegacyPlaylistPage(result.summary, result.tracks, result.total, null)
             }
+            guard()
+            TrackRead(read.tracks.map {
+                TransferTrack(it.id.value, it.title, it.artists.firstOrNull()?.name.orEmpty(), it.durationMs, it.isrc)
+            }, read.complete)
         }
     }
 
-    suspend fun preview(source: MusicSource, list: MusicPlaylistSummary): LocalTransferPlan = withContext(Dispatchers.IO) {
+    internal suspend fun readTracks(source: MusicSource, list: MusicPlaylistSummary): List<TransferTrack> {
+        val read = inspectTracks(source, list)
+        playlistProof(read.complete, PLAYLIST_READ_PROOF_MISSING)
+        return read.tracks
+    }
+
+    suspend fun preview(source: MusicSource, list: MusicPlaylistSummary): LocalTransferPlan =
+        previewReview(source, list).verifiedPlan ?: throw PlaylistReadProofException(PLAYLIST_READ_PROOF_MISSING)
+
+    suspend fun previewReview(source: MusicSource, list: MusicPlaylistSummary): DesktopTransferReview = withContext(Dispatchers.IO) {
         val guard = readGuard(source)
-        val tracks = readTracks(source,list)
+        val read = inspectTracks(source, list)
         guard()
-        LocalPlaylistTransfer.preview(list.title, tracks, localSnapshot(), guard).also { guard() }
+        val plan = LocalPlaylistTransfer.preview(list.title, read.tracks, localSnapshot(), guard)
+        guard()
+        DesktopTransferReview(plan.name, plan.rows, plan.takeIf { read.complete })
     }
 
     private fun localSnapshot() = local.tracks().map {
@@ -132,4 +132,13 @@ class DesktopPlaylistTransfer(
             else check(before.name == plan.name && before.trackKeys == keys) { "此歌单已保存并修改，未覆盖" }
         }
     }
+}
+
+private fun legacyTransferEnd(source: MusicSource): LegacyPlaylistEnd = when (source) {
+    MusicSource.AppleMusic, MusicSource.Spotify, MusicSource.Kuwo, MusicSource.Jellyfin ->
+        LegacyPlaylistEnd.StableTrackTotal
+    MusicSource.QQMusic, MusicSource.Kugou -> LegacyPlaylistEnd.SummaryCount
+    MusicSource.Bilibili -> LegacyPlaylistEnd.UnmappedRawTotal
+    MusicSource.YouTubeMusic -> LegacyPlaylistEnd.OneSnapshot
+    else -> LegacyPlaylistEnd.UnmappedRawTotal
 }

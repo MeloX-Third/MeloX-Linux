@@ -2,6 +2,8 @@ package melox.provider.jellyfin
 
 import melox.music.model.*
 import melox.music.provider.*
+import melox.music.migration.PlaylistTransferCatalogCapability
+import melox.music.migration.TransferCatalogPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -13,7 +15,7 @@ class JellyfinProvider(
     httpClient: OkHttpClient = melox.network.MeloXHttpClient.shared,
 ) : MusicProvider, SearchCapability, PlaybackCapability, CatalogSearchCapability,
     AlbumCapability, ArtistCapability, PlaylistCapability, UserLibraryCapability, FavoriteCapability,
-    PlaylistWriteCapability, PlaylistSyncCapability, FavoriteStateCapability {
+    PlaylistWriteCapability, PlaylistSyncCapability, FavoriteStateCapability, PlaylistTransferCatalogCapability {
     private val api = JellyfinApiClient(httpClient)
     override val source: MusicSource = MusicSource.Jellyfin
     override val displayName: String = source.displayName
@@ -52,6 +54,18 @@ class JellyfinProvider(
         val json = api.get(session, path("Playlists", playlist.id.value, "Items"), pagination(page, size) + mapOf("UserId" to session.userId, "Fields" to "ProviderIds"))
         requireCurrentSession(session)
         return MusicPlaylistDetail(playlist, items(json).map { toTrack(it, playlist.id.value, session) }, total(json))
+    }
+    // Transfer-only view of the same public playlist catalog. The caller advances
+    // by consumed rows, so a short page need not skip the following source items.
+    override suspend fun transferCatalogPage(playlist: MusicPlaylistSummary, offset: Int, limit: Int): TransferCatalogPage {
+        requireResource(playlist.id)
+        require(offset >= 0 && limit in 1..200)
+        val session = requireSession()
+        requireServerUrl(playlist.artworkUrl, session)
+        val query = mapOf("StartIndex" to offset.toString(), "Limit" to limit.toString(), "UserId" to session.userId, "Fields" to "ProviderIds")
+        val json = api.get(session, path("Playlists", playlist.id.value, "Items"), query)
+        requireCurrentSession(session)
+        return jellyfinTransferCatalogPage(playlist, offset, limit, json) { toTrack(it, playlist.id.value, session) }
     }
     override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail {
         requireResource(album.id)
