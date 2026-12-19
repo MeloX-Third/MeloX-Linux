@@ -29,6 +29,11 @@ import melox.ui.theme.MeloXDesktopTextFontFamily
 import melox.ui.legal.pinnedString
 import melox.ui.screens.DesktopCloudPageFooter
 import melox.ui.screens.DesktopCloudSession
+import melox.ui.screens.DesktopCloudActionError
+import melox.ui.screens.DesktopCloudDeleteDialog
+import melox.ui.screens.desktopCloudProgressLabel
+import melox.ui.screens.isDesktopCloudComplete
+import melox.network.MeloXCloudUploadProgress
 import melox.ui.screens.SearchDesktopCloudPages
 import melox.ui.screens.cloudQuotaLabel
 import melox.ui.screens.desktopCloudEmptyLabel
@@ -180,8 +185,8 @@ internal fun DesktopCloudContent(session: DesktopCloudSession, onLogin: () -> Un
     var query by remember { mutableStateOf("") }
     var uploading by remember { mutableStateOf(false) }
     var uploadJob by remember { mutableStateOf<Job?>(null) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<MeloXCloudUploadProgress?>(null) }
+    var actionError by remember { mutableStateOf<DesktopCloudActionError?>(null) }
     var deleting by remember { mutableStateOf<MeloXCloudSong?>(null) }
     LaunchedEffect(library) { if (session.signedIn) library.refresh() }
     val searching = query.isNotBlank()
@@ -192,22 +197,22 @@ internal fun DesktopCloudContent(session: DesktopCloudSession, onLogin: () -> Un
         readError, { scope.launch { library.refresh() } }, if (session.signedIn) null else onLogin,
         headerActions = {
             DesktopDialogButton("ui.cloud.upload_music", session.signedIn && !uploading, "cloud-upload") {
-                uploading = true; actionError = null
+                uploading = true; actionError = null; status = null
                 uploadJob = scope.launch {
                     try {
-                        val selected = melox.ui.screens.chooseCloudAudioFile() ?: return@launch
+                        val selected = session.chooseAudio() ?: return@launch
                         val owner = kotlinx.coroutines.currentCoroutineContext()[Job]
                         session.upload(selected) { progress -> scope.launch {
-                            if (owner?.isActive == true) status = progress.stage + if (progress.totalBytes > 0)
-                                " · ${progress.uploadedBytes * 100 / progress.totalBytes}%" else ""
+                            if (owner?.isActive == true && status?.isDesktopCloudComplete() != true) status = progress
                         } }
+                        status = MeloXCloudUploadProgress("上传完成", selected.length(), selected.length())
                         library.refresh()
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (failure: Exception) { actionError = failure.message ?: desktopString("ui.error.unknown") }
-                    finally { uploading = false; status = null }
+                    catch (failure: Exception) { actionError = DesktopCloudActionError.Upload; status = null }
+                    finally { uploading = false; if (status?.isDesktopCloudComplete() != true) status = null }
                 }
             }
-            DesktopDialogButton("ui.common.refresh", session.signedIn && !state.initial && !uploading, "cloud-refresh") {
+            DesktopSettingsButton(pinnedString("desktop_cloud_refresh"), Modifier.testTag("cloud-refresh"), enabled = session.signedIn && !state.initial && !uploading) {
                 actionError = null
                 scope.launch { library.refresh() }
             }
@@ -220,11 +225,11 @@ internal fun DesktopCloudContent(session: DesktopCloudSession, onLogin: () -> Un
             state.quota?.let { page -> item("cloud-quota") {
                 Text(cloudQuotaLabel(page), Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } }
-            actionError?.let { error -> item("cloud-action-error") { Text(error, color = MaterialTheme.colorScheme.error) } }
-            if (uploading) item("uploading") { Row(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text(status ?: desktopString("ui.cloud.upload_music"), Modifier.weight(1f))
-                DesktopDialogButton("ui.common.cancel", tag = "cloud-upload-cancel") { uploadJob?.cancel() }
+            actionError?.let { error -> item("cloud-action-error") { Text(pinnedString(error.labelKey), color = MaterialTheme.colorScheme.error) } }
+            if (uploading || status?.isDesktopCloudComplete() == true) item("uploading") { Row(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(status?.desktopCloudProgressLabel() ?: pinnedString("desktop_cloud_action_choose"), Modifier.weight(1f))
+                if (uploading) DesktopSettingsButton(pinnedString("desktop_cloud_action_cancel"), Modifier.testTag("cloud-upload-cancel")) { uploadJob?.cancel(); status = null }
             } }
         }, tag = "desktop-cloud",
         cloudEntryId = { index -> displayed[index].id },
@@ -243,12 +248,12 @@ internal fun DesktopCloudContent(session: DesktopCloudSession, onLogin: () -> Un
                 DesktopCloudPageFooter(library, searching) { scope.launch { library.append(retry = true) } }
             }
         })
-    deleting?.let { item -> DesktopMessageDialog("ui.cloud.delete", item.song.name, { deleting = null }, confirmKey = "ui.cloud.delete", onConfirm = {
+    deleting?.let { item -> DesktopCloudDeleteDialog(item.song.name, { deleting = null }, confirm = {
         deleting = null
         scope.launch {
             try { session.delete(item.id); library.refresh() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { actionError = failure.message ?: desktopString("ui.error.unknown") }
+            catch (failure: Exception) { actionError = DesktopCloudActionError.Delete }
         }
     }) }
 }

@@ -15,6 +15,13 @@ private object DesktopStrings {
 }
 
 internal fun desktopString(key: String): String {
+    val cloudKey = when (key) {
+        "ui.navigation.cloud" -> "desktop_cloud_action_title"
+        "ui.cloud.upload_music" -> "desktop_cloud_action_upload"
+        "ui.cloud.delete" -> "desktop_cloud_action_delete"
+        else -> null
+    }
+    if (cloudKey != null) return melox.ui.legal.pinnedString(cloudKey)
     val locale = melox.settings.MeloXAppLanguage.locale
     val simplified = locale.language == "zh" && locale.script != "Hant" && locale.country !in setOf("TW", "HK", "MO")
     return checkNotNull((if (simplified) DesktopStrings.chinese.getProperty(key) else null)

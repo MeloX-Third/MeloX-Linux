@@ -80,6 +80,7 @@ internal class DesktopCloudSession(
     val library: DesktopCloudLibrary,
     val upload: suspend (java.io.File, (MeloXCloudUploadProgress) -> Unit) -> Unit,
     val delete: suspend (Long) -> Unit,
+    val chooseAudio: suspend () -> java.io.File? = ::chooseCloudAudioFile,
 )
 
 internal fun desktopCloudSession(cookie: String): DesktopCloudSession {
@@ -99,7 +100,7 @@ internal fun ClassicCloudContent(
     val library = session.library
     val state = library.current
     var query by remember { mutableStateOf("") }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<DesktopCloudActionError?>(null) }
     var pendingDelete by remember { mutableStateOf<MeloXCloudSong?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableStateOf<MeloXCloudUploadProgress?>(null) }
@@ -110,10 +111,10 @@ internal fun ClassicCloudContent(
     val displayed = state.matches(query)
     if (session.signedIn) SearchDesktopCloudPages(library, searching)
     pendingDelete?.let { target ->
-        MeloXGlassDialog(visible = true, onDismiss = { pendingDelete = null }, title = "删除云盘歌曲") {
-            Text("确定从云盘删除「${target.song.name}」？", color = MeloXColors.pageOnSurfaceVariant())
+        MeloXGlassDialog(visible = true, onDismiss = { pendingDelete = null }, title = pinnedString("desktop_cloud_action_delete_title")) {
+            Text(pinnedString("desktop_cloud_action_delete_prompt", target.song.name), color = MeloXColors.pageOnSurfaceVariant())
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MeloXGlassButton(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f), style = MeloXGlassButtonStyle.Plain) { Text("取消") }
+                MeloXGlassButton(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f), style = MeloXGlassButtonStyle.Plain) { Text(pinnedString("desktop_cloud_action_cancel")) }
                 MeloXGlassButton(
                     onClick = {
                         pendingDelete = null
@@ -122,29 +123,29 @@ internal fun ClassicCloudContent(
                                 session.delete(target.id)
                                 library.refresh()
                             } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (failure: Exception) { actionError = failure.message ?: "删除失败" }
+                            catch (failure: Exception) { actionError = DesktopCloudActionError.Delete }
                         }
                     },
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Destructive,
-                ) { Text("删除") }
+                ) { Text(pinnedString("desktop_cloud_action_delete")) }
             }
         }
     }
 
     val actions: @Composable () -> Unit = {
-            Text(if (uploading) "上传中" else "上传", color = MeloXColors.Primary,
+            Text(pinnedString(if (uploading) "desktop_cloud_action_uploading" else "desktop_cloud_action_upload"), color = MeloXColors.Primary,
                 modifier = Modifier.testTag("cloud-upload").clickable(enabled = session.signedIn && !uploading) {
                     uploadJob = scope.launch {
                         uploading = true; actionError = null; uploadProgress = null
                         try {
-                            val selected = chooseCloudAudioFile() ?: return@launch
+                            val selected = session.chooseAudio() ?: return@launch
                             val owner = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                            session.upload(selected) { stage -> scope.launch { if (owner?.isActive == true) uploadProgress = stage } }
+                            session.upload(selected) { stage -> scope.launch { if (owner?.isActive == true && uploadProgress?.isDesktopCloudComplete() != true) uploadProgress = stage } }
                             uploadProgress = melox.network.MeloXCloudUploadProgress("上传完成", selected.length(), selected.length())
                             library.refresh()
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (failure: Exception) { actionError = failure.message ?: "云盘上传失败" }
+                        catch (failure: Exception) { actionError = DesktopCloudActionError.Upload }
                         finally { uploading = false }
                     }
                 }.padding(10.dp))
@@ -157,7 +158,7 @@ internal fun ClassicCloudContent(
     Column(modifier.fillMaxSize().background(MeloXColors.pageBackground()).padding(top = if (embedded) 0.dp else 18.dp)) {
         if (embedded) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { actions() }
-        else MeloXIosTopBar(title = "音乐云盘", actions = { actions() })
+        else MeloXIosTopBar(title = pinnedString("desktop_cloud_action_title"), actions = { actions() })
         if (!session.signedIn) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -180,19 +181,18 @@ internal fun ClassicCloudContent(
             Text(cloudQuotaLabel(page), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 color = MeloXColors.pageOnSurfaceVariant(), fontSize = 13.sp)
         }
-        if (uploading || uploadProgress?.stage == "上传完成") {
+        if (uploading || uploadProgress?.isDesktopCloudComplete() == true) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).testTag("cloud-upload-status"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (uploading) CircularProgressIndicator(Modifier.size(18.dp), color = MeloXColors.Primary, strokeWidth = 2.dp)
                 val stage = uploadProgress
-                Text(if (stage == null) "请选择音频文件" else stage.stage + if (stage.stage == "上传音频" && stage.totalBytes > 0)
-                    " · ${stage.uploadedBytes * 100 / stage.totalBytes}%" else "", modifier = Modifier.weight(1f),
+                Text(stage?.desktopCloudProgressLabel() ?: pinnedString("desktop_cloud_action_choose"), modifier = Modifier.weight(1f),
                     color = MeloXColors.pageOnSurfaceVariant(), fontSize = 12.sp)
-                if (uploading) Text("取消", color = MeloXColors.Primary, modifier = Modifier.testTag("cloud-upload-cancel")
+                if (uploading) Text(pinnedString("desktop_cloud_action_cancel"), color = MeloXColors.Primary, modifier = Modifier.testTag("cloud-upload-cancel")
                     .clickable { uploadJob?.cancel(); uploadProgress = null }.padding(10.dp))
             }
         }
-        actionError?.let { Text(it, color = MeloXColors.Error,
+        actionError?.let { Text(pinnedString(it.labelKey), color = MeloXColors.Error,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("cloud-action-error")) }
         if (state.initialFailed) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -224,7 +224,7 @@ internal fun ClassicCloudContent(
                             Text(item.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MeloXColors.pageOnSurface(), fontWeight = FontWeight.Medium)
                             Text(item.song.artists, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MeloXColors.pageOnSurfaceVariant(), fontSize = 13.sp)
                         }
-                        Text("删除", color = MeloXColors.Error, modifier = Modifier.clickable { pendingDelete = item })
+                        Text(pinnedString("desktop_cloud_action_delete"), color = MeloXColors.Error, modifier = Modifier.clickable { pendingDelete = item })
                     }
                 }
                 if (!state.initialFailed) item("cloud-tail") {
@@ -235,6 +235,46 @@ internal fun ClassicCloudContent(
     }
 }
 
+@Composable
+internal fun DesktopCloudDeleteDialog(track: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxWidth(.88f).testTag("desktop-cloud-delete-dialog"),
+            shape = RoundedCornerShape(10.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(pinnedString("desktop_cloud_action_delete_title"), fontWeight = FontWeight.Bold)
+                Text(pinnedString("desktop_cloud_action_delete_prompt", track))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    androidx.compose.material3.TextButton(onClick = dismiss) { Text(pinnedString("desktop_cloud_action_cancel")) }
+                    androidx.compose.material3.TextButton(onClick = confirm) { Text(pinnedString("desktop_cloud_action_delete"), color = MeloXColors.Error) }
+                }
+            }
+        }
+    }
+}
+
+internal enum class DesktopCloudActionError(val labelKey: String) {
+    Upload("desktop_cloud_action_upload_failed"), Delete("desktop_cloud_action_delete_failed")
+}
+
+// Adapt old provider progress discriminators only; do not expose raw provider text or use it as UI copy.
+internal fun MeloXCloudUploadProgress.isDesktopCloudComplete() = stage == "上传完成"
+
+internal fun MeloXCloudUploadProgress.desktopCloudProgressLabel(): String {
+    val key = when (stage) {
+        "准备音频" -> "preparation"
+        "检查云端文件" -> "checking"
+        "上传音频" -> "transfer"
+        "登记云盘歌曲" -> "registering"
+        "上传完成" -> "complete"
+        else -> "generic_progress"
+    }
+    val percent = if (key == "transfer" && totalBytes > 0) {
+        (uploadedBytes.toDouble() / totalBytes.coerceAtLeast(1) * 100).toInt().coerceIn(0, 100)
+    } else null
+    return pinnedString("desktop_cloud_action_" + key) + if (percent != null) " · $percent%" else ""
+}
+
 /** Desktop file chooser on the EDT; disposing/cancelling the screen closes the dialog. */
 internal suspend fun chooseCloudAudioFile(): java.io.File? = suspendCancellableCoroutine { continuation ->
     val chooser = java.util.concurrent.atomic.AtomicReference<JFileChooser?>()
@@ -243,9 +283,9 @@ internal suspend fun chooseCloudAudioFile(): java.io.File? = suspendCancellableC
         if (!continuation.isActive) return@invokeLater
         try {
             val picker = JFileChooser().apply {
-                dialogTitle = "选择要上传到网易云盘的音频"
+                dialogTitle = pinnedString("desktop_cloud_action_chooser")
                 fileSelectionMode = JFileChooser.FILES_ONLY
-                fileFilter = FileNameExtensionFilter("音频文件", "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma")
+                fileFilter = FileNameExtensionFilter(pinnedString("desktop_cloud_action_audio"), "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma")
                 isMultiSelectionEnabled = false
             }
             chooser.set(picker)
