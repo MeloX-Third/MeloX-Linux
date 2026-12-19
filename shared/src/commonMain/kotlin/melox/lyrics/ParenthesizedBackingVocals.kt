@@ -5,7 +5,7 @@ package melox.lyrics
  * enclosed by one pair of parentheses can belong to the prior lead line.
  * It never edits the source file or discovers a provider from a lyric string.
  */
-internal fun LyricsDocument.withParenthesizedBackingVocals(): LyricsDocument {
+fun LyricsDocument.withParenthesizedBackingVocals(): LyricsDocument {
     if (lines.size < 2 || lines.last().timeMs <= lines.first().timeMs) return this
     val output = ArrayList<LyricLine>(lines.size)
     var previousBackingEnd = 0L
