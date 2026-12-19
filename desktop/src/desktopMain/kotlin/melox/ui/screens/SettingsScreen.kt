@@ -664,14 +664,7 @@ private fun AppearanceSettings() {
     SettingsGlassGroup { SettingsToggleRow("settings_frosted_glass", "player_frosted_glass", false) }
     Spacer(Modifier.height(10.dp))
     SettingsGlassGroup {
-        SettingsChoice("settings_player_background", "player_background_mode", r.playerBackgroundMode,
-            listOf(MeloXPlayerBackgroundMode.FlowingLight to pinnedString("settings_bg_flowing_light"),
-                MeloXPlayerBackgroundMode.AppleLyrics to pinnedString("settings_bg_apple_lyrics"),
-                MeloXPlayerBackgroundMode.BlurredArtwork to pinnedString("settings_bg_blurred_artwork"),
-                MeloXPlayerBackgroundMode.CustomImage to melox.ui.desktop.desktopString("ui.player.customImage.option"))) {
-            MeloXSettingsPreferences.setString("player_background_mode", it.name)
-        }
-        if (r.playerBackgroundMode == MeloXPlayerBackgroundMode.CustomImage) CustomBackgroundSettings()
+        PlayerBackgroundChoice()
         if (r.playerBackgroundMode == MeloXPlayerBackgroundMode.FlowingLight) {
             LyricsFloatSlider("settings_flowing_speed", "player_flowing_speed", r.flowingLightSpeed, .25f..2f, 6) { "%.2fx".format(it) }
             LyricsFloatSlider("settings_flowing_saturation", "player_flowing_saturation", r.flowingLightSaturation, 0f..2f, 19)
