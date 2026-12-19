@@ -24,15 +24,23 @@ import melox.download.MeloXProviderDownloadStore
 import melox.model.SearchSong
 import melox.music.provider.MeloXLegacyUiBridge
 import melox.network.MeloXCloudSong
-import melox.network.NeteaseUniversalSearchClient
 import melox.playback.PlaybackCommands
 import melox.ui.theme.MeloXDesktopTextFontFamily
+import melox.ui.legal.pinnedString
+import melox.ui.screens.DesktopCloudPageFooter
+import melox.ui.screens.DesktopCloudSession
+import melox.ui.screens.SearchDesktopCloudPages
+import melox.ui.screens.cloudQuotaLabel
+import melox.ui.screens.desktopCloudEmptyLabel
+import melox.ui.screens.desktopCloudSession
 
 /** DesktopLibraryView song/cloud/download sections. Every row is the Mac track row. */
 @Composable
 internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, loading: Boolean = false, error: String? = null,
     onRetry: () -> Unit = {}, onLogin: (() -> Unit)? = null, headerActions: @Composable RowScope.() -> Unit = {},
-    preamble: LazyListScope.() -> Unit = {}, rowActions: (@Composable (SearchSong) -> Unit)? = null, tag: String) {
+    preamble: LazyListScope.() -> Unit = {}, rowActions: (@Composable (SearchSong) -> Unit)? = null, tag: String,
+    emptyContent: (@Composable () -> Unit)? = null, footer: LazyListScope.() -> Unit = {},
+    cloudEntryId: ((Int) -> Long)? = null, indexedRowActions: (@Composable (Int) -> Unit)? = null) {
     val scroll = rememberLazyListState()
     val queue by PlaybackCommands.queue.collectAsState()
     val playback by melox.player.AudioPlayer.state.collectAsState()
@@ -53,24 +61,30 @@ internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, load
                 loading && songs.isEmpty() -> item("loading") { Box(Modifier.fillMaxWidth().height(340.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) } }
                 songs.isEmpty() -> item("empty") {
                     Column(Modifier.fillMaxWidth().heightIn(min = 340.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
-                        Text(desktopString(if (onLogin == null) "ui.desktop.library.empty" else "ui.desktop.library.sign_in_title"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text(error ?: desktopString(if (onLogin == null) "ui.desktop.library.empty.message" else "ui.desktop.library.sign_in_message"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (onLogin != null) DesktopDialogButton("ui.common.login", prominent = true, onClick = onLogin)
-                        else if (error != null) DesktopDialogButton("ui.common.retry", onClick = onRetry)
+                        if (emptyContent != null && onLogin == null && error == null) {
+                            emptyContent()
+                        } else {
+                            Text(desktopString(if (onLogin == null) "ui.desktop.library.empty" else "ui.desktop.library.sign_in_title"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text(error ?: desktopString(if (onLogin == null) "ui.desktop.library.empty.message" else "ui.desktop.library.sign_in_message"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (onLogin != null) DesktopDialogButton("ui.common.login", prominent = true, onClick = onLogin)
+                            else if (error != null) DesktopDialogButton("ui.common.retry", onClick = onRetry)
+                        }
                     }
                 }
                 else -> {
                     if (error != null) item("error") { Text(error, color = MaterialTheme.colorScheme.error); DesktopDialogButton("ui.common.retry", onClick = onRetry) }
-                    itemsIndexed(songs, key = { _, song -> song.providerTrack?.id?.toString() ?: song.id.toString() }) { index, song ->
+                    itemsIndexed(songs, key = { index, song -> cloudEntryId?.invoke(index) ?: song.providerTrack?.id?.toString() ?: song.id.toString() }) { index, song ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { DesktopCollectionTrackRow(index + 1, song, song.id == current, playback.isPlaying, false,
                                 { PlaybackCommands.playQueue(songs, song.id) }, { anchor = it; selected = song }, showsArtwork = true) }
                             rowActions?.invoke(song)
+                            indexedRowActions?.invoke(index)
                         }
                         Spacer(Modifier.height(2.dp))
                     }
                 }
             }
+            footer()
             item("clearance") { Spacer(Modifier.height(70.dp)) }
         }
     }
@@ -151,60 +165,90 @@ internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore?
 @Composable
 internal fun MeloXDesktopCloud(onLogin: () -> Unit) {
     val revision by NeteaseSessionStore.revision.collectAsState()
-    val loggedIn = NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())
     val cookie = remember(revision) { NeteaseSessionStore.readCookie() }
-    val client = remember(cookie) { NeteaseUniversalSearchClient(cookieProvider = { cookie }) }
+    key(revision, cookie) {
+        val session = remember(cookie) { desktopCloudSession(cookie) }
+        DesktopCloudContent(session, onLogin)
+    }
+}
+
+@Composable
+internal fun DesktopCloudContent(session: DesktopCloudSession, onLogin: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var values by remember(cookie) { mutableStateOf<List<MeloXCloudSong>>(emptyList()) }
-    var loading by remember(cookie) { mutableStateOf(loggedIn) }
+    val library = session.library
+    val state = library.current
+    var query by remember { mutableStateOf("") }
     var uploading by remember { mutableStateOf(false) }
     var uploadJob by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
-    var error by remember(cookie) { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<MeloXCloudSong?>(null) }
-    suspend fun refresh() {
-        loading = true; error = null
-        try {
-            val all = mutableListOf<MeloXCloudSong>()
-            do {
-                val page = client.cloudSongs(offset = all.size)
-                all += page.values
-            } while (page.hasMore && page.values.isNotEmpty())
-            values = all.distinctBy { it.id }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: desktopString("ui.error.unknown") }
-        finally { loading = false }
-    }
-    LaunchedEffect(client) { if (loggedIn) refresh() }
-    DisposableEffect(cookie) { onDispose { uploadJob?.cancel() } }
-    DesktopLibrarySongs("ui.navigation.cloud", values.map { it.song }, loading, error, { scope.launch { refresh() } }, if (loggedIn) null else onLogin,
+    LaunchedEffect(library) { if (session.signedIn) library.refresh() }
+    val searching = query.isNotBlank()
+    val displayed = state.matches(query)
+    if (session.signedIn) SearchDesktopCloudPages(library, searching)
+    val readError = if (state.initialFailed) pinnedString("desktop_cloud_load_failed") else null
+    DesktopLibrarySongs("ui.navigation.cloud", displayed.map { it.song }, state.initial && session.signedIn,
+        readError, { scope.launch { library.refresh() } }, if (session.signedIn) null else onLogin,
         headerActions = {
-            DesktopDialogButton("ui.cloud.upload_music", loggedIn && !uploading, "cloud-upload") {
-                uploading = true; error = null
+            DesktopDialogButton("ui.cloud.upload_music", session.signedIn && !uploading, "cloud-upload") {
+                uploading = true; actionError = null
                 uploadJob = scope.launch {
                     try {
                         val selected = melox.ui.screens.chooseCloudAudioFile() ?: return@launch
-                        client.uploadCloudSong(selected) { progress -> scope.launch { status = progress.stage + if (progress.totalBytes > 0) " · ${progress.uploadedBytes * 100 / progress.totalBytes}%" else "" } }
-                        refresh()
+                        val owner = kotlinx.coroutines.currentCoroutineContext()[Job]
+                        session.upload(selected) { progress -> scope.launch {
+                            if (owner?.isActive == true) status = progress.stage + if (progress.totalBytes > 0)
+                                " · ${progress.uploadedBytes * 100 / progress.totalBytes}%" else ""
+                        } }
+                        library.refresh()
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (failure: Exception) { error = failure.message ?: desktopString("ui.error.unknown") }
+                    catch (failure: Exception) { actionError = failure.message ?: desktopString("ui.error.unknown") }
                     finally { uploading = false; status = null }
                 }
             }
-            DesktopDialogButton("ui.common.refresh", loggedIn && !loading && !uploading, "cloud-refresh") { scope.launch { refresh() } }
+            DesktopDialogButton("ui.common.refresh", session.signedIn && !state.initial && !uploading, "cloud-refresh") {
+                actionError = null
+                scope.launch { library.refresh() }
+            }
         }, preamble = {
+            if (session.signedIn) item("cloud-search") {
+                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp).testTag("cloud-search"),
+                    placeholder = { Text(pinnedString("desktop_cloud_search")) })
+            }
+            state.quota?.let { page -> item("cloud-quota") {
+                Text(cloudQuotaLabel(page), Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } }
+            actionError?.let { error -> item("cloud-action-error") { Text(error, color = MaterialTheme.colorScheme.error) } }
             if (uploading) item("uploading") { Row(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(status ?: desktopString("ui.cloud.upload_music"), Modifier.weight(1f))
                 DesktopDialogButton("ui.common.cancel", tag = "cloud-upload-cancel") { uploadJob?.cancel() }
             } }
-        }, rowActions = { song -> DesktopSettingsButton(desktopString("ui.cloud.delete"), Modifier.testTag("desktop-cloud-remove:${song.id}"), destructive = true) { deleting = values.firstOrNull { it.song == song } } }, tag = "desktop-cloud")
+        }, tag = "desktop-cloud",
+        cloudEntryId = { index -> displayed[index].id },
+        indexedRowActions = { index ->
+            val item = displayed[index]
+            DesktopSettingsButton(desktopString("ui.cloud.delete"), Modifier.testTag("desktop-cloud-remove:${item.song.id}"), destructive = true) {
+                deleting = item
+            }
+        },
+        emptyContent = {
+            Text(desktopCloudEmptyLabel(state, searching), Modifier.testTag("cloud-empty"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            DesktopCloudPageFooter(library, searching) { scope.launch { library.append(retry = true) } }
+        },
+        footer = {
+            if (displayed.isNotEmpty() && session.signedIn && !state.initialFailed) item("cloud-tail") {
+                DesktopCloudPageFooter(library, searching) { scope.launch { library.append(retry = true) } }
+            }
+        })
     deleting?.let { item -> DesktopMessageDialog("ui.cloud.delete", item.song.name, { deleting = null }, confirmKey = "ui.cloud.delete", onConfirm = {
         deleting = null
         scope.launch {
-            try { client.deleteCloudSong(item.id); values = values.filterNot { it.id == item.id } }
+            try { session.delete(item.id); library.refresh() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { error = failure.message ?: desktopString("ui.error.unknown") }
+            catch (failure: Exception) { actionError = failure.message ?: desktopString("ui.error.unknown") }
         }
     }) }
 }

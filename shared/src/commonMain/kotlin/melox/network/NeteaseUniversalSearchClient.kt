@@ -73,6 +73,7 @@ data class MeloXCloudPage(
     val usedBytes: Long,
     val maxBytes: Long,
     val hasMore: Boolean,
+    val consumedCount: Int = values.size,
 )
 
 class NeteaseUniversalSearchClient(
@@ -396,7 +397,9 @@ class NeteaseUniversalSearchClient(
 
     suspend fun cloudSongs(limit: Int = 200, offset: Int = 0): MeloXCloudPage = withContext(Dispatchers.IO) {
         if (!NeteaseSessionStore.containsMusicU(cookieProvider())) throw java.io.IOException("请先登录网易云音乐")
-        val response = eapi("/api/v1/cloud/get", JSONObject().put("limit", limit.coerceIn(1, 200)).put("offset", offset.coerceAtLeast(0)))
+        val response = eapi("/api/v1/cloud/get",
+            JSONObject().put("limit", limit.coerceIn(1, 200)).put("offset", offset.coerceAtLeast(0)),
+            owner = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job])
         val data = response.optJSONArray("data") ?: JSONArray()
         val values = buildList {
             for (index in 0 until data.length()) {
@@ -405,8 +408,10 @@ class NeteaseUniversalSearchClient(
                 add(MeloXCloudSong(value.optLong("songId", parsed.id), parsed, value.optLong("fileSize", 0L), value.optInt("bitrate", 0)))
             }
         }
-        val total = response.optInt("count", offset + values.size)
-        MeloXCloudPage(values, total, response.optLong("size", 0L), response.optLong("maxSize", 0L), response.optBoolean("hasMore", offset + values.size < total))
+        val consumed = data.length()
+        val total = response.optInt("count", offset + consumed)
+        MeloXCloudPage(values, total, response.optLong("size", 0L), response.optLong("maxSize", 0L),
+            response.optBoolean("hasMore", offset + consumed < total), consumed)
     }
 
     suspend fun deleteCloudSong(songId: Long) = withContext(Dispatchers.IO) {
