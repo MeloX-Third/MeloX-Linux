@@ -359,6 +359,8 @@ object MeloXSettingsRuntime {
         internal set
     var showPlayerQualityTip by mutableStateOf(true)
         internal set
+    var showVolumeSlider by mutableStateOf(true)
+        internal set
     var systemFontEnabled by mutableStateOf(false)
         internal set
     var systemFontScope by mutableStateOf(MeloXFontPolicy.SCOPE_OFF)
@@ -460,6 +462,7 @@ object MeloXSettingsRuntime {
         }.getOrDefault(MeloXScreenAwakeMode.Disabled)
         immersivePlaybackEnabled = prefs().getBoolean("immersive_playback", false)
         showPlayerQualityTip = prefs().getBoolean("player_show_quality_tip", true)
+        showVolumeSlider = prefs().getBoolean("playback_show_volume_slider", true)
         systemFontScope = MeloXFontPolicy.resolve(prefs().getString("system_font_scope", null), prefs().getBoolean("system_font", false))
         systemFontEnabled = MeloXFontPolicy.usesSystemUiFont(systemFontScope)
         smartQueueEnabled = MeloXPlaybackModePreferences.smartQueue()

@@ -247,7 +247,8 @@ private fun DesktopBottomPlayer(inspector: DesktopInspector?, onInspector: (Desk
     val color = MaterialTheme.colorScheme.onSurface
     val player = PlaybackCommands.playerController()
     val volume by AudioPlayer.volumeLevel.collectAsState()
-    var volumeExpanded by remember { mutableStateOf(false) }
+    val showVolumeSlider = melox.settings.MeloXSettingsRuntime.showVolumeSlider
+    var volumeExpanded by remember(showVolumeSlider) { mutableStateOf(false) }
     var lanOpen by remember { mutableStateOf(false) }
     Row(Modifier.widthIn(max = DesktopMetrics.PlayerWidth.dp).fillMaxWidth().height(DesktopMetrics.PlayerHeight.dp)
         .testTag("desktop-bottom-player").shadow(14.dp, RoundedCornerShape(27.dp))
@@ -268,7 +269,7 @@ private fun DesktopBottomPlayer(inspector: DesktopInspector?, onInspector: (Desk
             DesktopSeekBar(Modifier.fillMaxWidth().height(8.dp), color)
         }
         Spacer(Modifier.width(9.dp))
-        if (volumeExpanded) {
+        if (showVolumeSlider && volumeExpanded) {
             MeloXLiquidSlider(volume, { player?.setVolume(it) }, valueRange = 0f..1f,
                 modifier = Modifier.width(100.dp).height(36.dp).testTag("desktop-volume-slider"), contentDescription = desktopString("ui.player.volume"))
         } else {
@@ -277,7 +278,9 @@ private fun DesktopBottomPlayer(inspector: DesktopInspector?, onInspector: (Desk
             DesktopIconButton(MeloXSymbol.ListBullet, "desktop-show-queue", desktopString("ui.desktop.commands.show_queue"),
                 if (inspector == DesktopInspector.Queue) Color.Red else color) { onInspector(DesktopInspector.Queue) }
         }
-        DesktopIconButton(MeloXSymbol.Volume, "desktop-volume", desktopString("ui.player.volume"), color) { volumeExpanded = !volumeExpanded }
+        if (showVolumeSlider) {
+            DesktopIconButton(MeloXSymbol.Volume, "desktop-volume", desktopString("ui.player.volume"), color) { volumeExpanded = !volumeExpanded }
+        }
         DesktopIconButton(MeloXSymbol.Cloud, "desktop-lan", "局域网播放", color) { lanOpen = true }
     }
     if (lanOpen) MeloXLanDialog(true) { lanOpen = false }
