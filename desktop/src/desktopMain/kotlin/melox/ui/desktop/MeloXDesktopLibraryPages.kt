@@ -99,6 +99,7 @@ internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, load
 @Composable
 internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore? = null) {
     val store = remember { MeloXDownloadStore.instance() }
+    val localIndex = store.localIndexState
     val providers = providerOverride ?: remember { MeloXProviderDownloadStore.get() }
     val songs = store.downloadedSongs + providers.downloads.map { MeloXLegacyUiBridge.track(it.track) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
@@ -107,6 +108,7 @@ internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore?
     DesktopLibrarySongs("ui.navigation.downloads", songs, tag = "desktop-downloads", headerActions = {
         DesktopDialogButton("ui.common.play_all", songs.isNotEmpty(), "desktop-downloads-play") { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } }
     }, preamble = {
+        if (!localIndex.complete) item("native-index-feedback") { melox.ui.screens.NativeDownloadIndexFeedback(store) }
         providers.manualFolderOutcome?.let { outcome -> item("provider-manual-folder-feedback") {
             melox.ui.screens.ProviderManualFolderFeedback(outcome)
         } }
@@ -156,7 +158,7 @@ internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore?
                 DesktopDialogButton("ui.common.cancel", tag = "desktop-download-cancel:${download.song.id}") { store.cancel(download.song.id) }
             }
         } }
-    }, rowActions = { song ->
+    }, emptyContent = if (localIndex.complete) null else ({}), rowActions = { song ->
         DesktopSettingsButton(desktopString("ui.downloads.export.action"), Modifier.testTag("desktop-download-export:${song.id}")) { exportSongs(listOf(song)) }
         DesktopSettingsButton(desktopString("ui.downloads.delete"), Modifier.testTag("desktop-download-remove:${song.id}"), destructive = true) { deleting = song } })
     exportMessage?.let { DesktopMessageDialog("ui.downloads.export.action", it, { exportMessage = null }) }

@@ -44,6 +44,17 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class MeloXLocalDownloadIndexIssue { MissingIndex, UnreadableIndex }
+
+data class MeloXLocalDownloadIndexState(
+    val loading: Boolean = true,
+    val issue: MeloXLocalDownloadIndexIssue? = null,
+    val unavailableFiles: Int = 0,
+    val skippedRecords: Int = 0,
+) {
+    val complete: Boolean get() = !loading && issue == null && unavailableFiles == 0 && skippedRecords == 0
+}
+
 data class MeloXDownloadPlaylistRef(
     val id: Long,
     val name: String,
@@ -125,14 +136,31 @@ class MeloXDownloadStore internal constructor(
     var errorMessage by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
 
+    var localIndexState by androidx.compose.runtime.mutableStateOf(MeloXLocalDownloadIndexState())
+        private set
+    private var readingLocalIndex = false
+
     init {
         storageScope.launch {
             for (command in storageCommands) applyStorageCommand(command)
         }
+        reloadLocalIndex()
+    }
+
+    /** Only reread the managed records; this is not storage cleanup or a network retry. */
+    fun reloadLocalIndex() {
         scope.launch {
-            val restored = withContext(Dispatchers.IO) { readIndex() }
-            restored.forEach { record ->
-                if (downloadsBySongId.putIfAbsent(record.song.id, record) == null) downloads += record
+            if (readingLocalIndex) return@launch
+            readingLocalIndex = true
+            localIndexState = localIndexState.copy(loading = true)
+            try {
+                val restored = withContext(Dispatchers.IO) { readIndex() }
+                restored.records.forEach { record ->
+                    if (downloadsBySongId.putIfAbsent(record.song.id, record) == null) downloads += record
+                }
+                localIndexState = restored.state
+            } finally {
+                readingLocalIndex = false
             }
         }
     }
@@ -346,6 +374,10 @@ class MeloXDownloadStore internal constructor(
 
 
     fun repairStorage(onComplete: (Result<MeloXStorageRepairResult>) -> Unit = {}) {
+        if (!localIndexState.complete) {
+            onComplete(Result.failure(IllegalStateException("本地下载记录不完整。请先在下载页面重新读取，未清理文件。")))
+            return
+        }
         storageScope.launch {
             val result = runCatching {
                 val snapshot = downloadsBySongId.values.toList()
@@ -703,13 +735,35 @@ class MeloXDownloadStore internal constructor(
         return LyricsDocument(lines)
     }
 
-    private fun readIndex(): List<MeloXDownloadedSong> {
-        val raw = runCatching { indexFile.takeIf(File::isFile)?.readText() }.getOrNull().orEmpty()
-        if (raw.isBlank()) return emptyList()
-        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+    private data class NativeIndexRead(
+        val records: List<MeloXDownloadedSong> = emptyList(),
+        val state: MeloXLocalDownloadIndexState = MeloXLocalDownloadIndexState(loading = false),
+    )
+
+    private fun readIndex(): NativeIndexRead {
+        fun unavailable(issue: MeloXLocalDownloadIndexIssue) =
+            NativeIndexRead(state = MeloXLocalDownloadIndexState(loading = false, issue = issue))
+        if (!indexFile.exists()) {
+            val contents = directory.listFiles() ?: return unavailable(MeloXLocalDownloadIndexIssue.UnreadableIndex)
+            // Native stored audio is named by numeric song ID in this directory.
+            // Do not scan other folders or guess a playlist/track from the loose files.
+            val possibleMedia = contents.any {
+                it.isFile && it.name.matches(Regex("[1-9][0-9]*\\.[a-z0-9]+")) && it.extension != "jpg"
+            }
+            return if (possibleMedia) unavailable(MeloXLocalDownloadIndexIssue.MissingIndex) else NativeIndexRead()
+        }
+        val array = runCatching { JSONArray(indexFile.readText()) }.getOrNull()
+            ?: return unavailable(MeloXLocalDownloadIndexIssue.UnreadableIndex)
         val restored = ArrayList<MeloXDownloadedSong>(array.length())
+        var missingFiles = 0
+        var skippedRecords = 0
+        val restoredIds = HashSet<Long>()
         for (i in 0 until array.length()) {
-            val value = array.optJSONObject(i) ?: continue
+            val value = array.optJSONObject(i)
+            if (value == null) {
+                skippedRecords++
+                continue
+            }
             val song = SearchSong(
                 id = value.optLong("id", -1L),
                 name = value.optString("name"),
@@ -720,10 +774,17 @@ class MeloXDownloadStore internal constructor(
                 artworkUrl = value.optString("artworkUrl").takeIf(String::isNotBlank),
                 durationMs = value.optLong("durationMs", 0L),
             )
-            if (song.id <= 0L) continue
             val fileName = value.optString("fileName")
+            if (song.id <= 0L || fileName.isBlank() || fileName != File(fileName).name || song.id in restoredIds) {
+                skippedRecords++
+                continue
+            }
             val file = File(directory, fileName)
-            if (!file.isFile) continue
+            if (!file.isFile || file.length() == 0L) {
+                missingFiles++
+                continue
+            }
+            restoredIds += song.id
             val refsArray = value.optJSONArray("sourcePlaylists") ?: JSONArray()
             val refs = buildList {
                 for (index in 0 until refsArray.length()) {
@@ -752,7 +813,8 @@ class MeloXDownloadStore internal constructor(
                 sourcePlaylists = refs,
             )
         }
-        return restored
+        return NativeIndexRead(restored,
+            MeloXLocalDownloadIndexState(loading = false, unavailableFiles = missingFiles, skippedRecords = skippedRecords))
     }
 
     private fun enqueuePersist(
