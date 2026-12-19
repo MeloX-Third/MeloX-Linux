@@ -164,6 +164,13 @@ fun SearchScreen(
     var localPages by remember(source,query,searchTrigger,kind) { mutableIntStateOf(1) }
     var localFailure by remember(source,query,searchTrigger,kind) { mutableStateOf(false) }
     val visibleProviderSongs = if(localDirect) localSnapshot?.visiblePages(localPages).orEmpty() else providerSongs
+    val canUseLocalResultMenu = localDirect && !MeloXSettingsRuntime.desktopLayoutEnabled
+    var localResultMenuId by remember(canUseLocalResultMenu, query, kind, searchTrigger) {
+        mutableStateOf<melox.music.model.MusicResourceId?>(null)
+    }
+    val localResultMenuTrack = if (canUseLocalResultMenu) {
+        visibleProviderSongs.singleOrNull { it.id == localResultMenuId && it.id.source == MusicSource.Local }
+    } else null
     val localCount = localSnapshot?.count ?: 0
     val localPager: (@Composable () -> Unit)? = if(localDirect && localCount>0) ({
         melox.ui.desktop.DesktopLocalCatalogPager(visibleProviderSongs.size,localCount) { localPages++ }
@@ -626,6 +633,9 @@ fun SearchScreen(
                              values = visibleProviderSongs,
                              failures = unifiedFailures,
                              showSource = !localDirect && unifiedEnabled,
+                             onLocalMore = if (canUseLocalResultMenu) {
+                                 { track -> localResultMenuId = track.id }
+                             } else null,
                             onPlay = { track ->
                                 ProviderPlaybackCommands.playQueue(
                                     tracks = visibleProviderSongs,
@@ -694,13 +704,13 @@ fun SearchScreen(
                 }
             }
         }
-        selectedActionSong?.let { song ->
+        (localResultMenuTrack?.let(MeloXLegacyUiBridge::track) ?: selectedActionSong)?.let { song ->
             MeloXSongActionsOverlay(
                 song = song,
-                queue = songs,
+                queue = if (localResultMenuTrack != null) visibleProviderSongs.map(MeloXLegacyUiBridge::track) else songs,
                 visible = true,
-                onDismiss = { selectedActionSong = null; actionAnchor = null },
-                desktopAnchor = actionAnchor,
+                onDismiss = { localResultMenuId = null; selectedActionSong = null; actionAnchor = null },
+                desktopAnchor = if (localResultMenuTrack != null) null else actionAnchor,
             )
         }
     }
@@ -928,7 +938,8 @@ private fun SearchSongResults(
 
 @Composable
 private fun SearchSwipeSongRow(song: SearchSong, onPlay: () -> Unit, onMore: (() -> Unit)?,
-    endAction: MeloXSwipeAction?, sourceLabel: String? = null, modifier: Modifier = Modifier) {
+    endAction: MeloXSwipeAction?, sourceLabel: String? = null, modifier: Modifier = Modifier,
+    visibleLocalMoreButton: Boolean = false) {
     MeloXSwipeActionRow(
         startActions = listOf(
             MeloXSwipeAction(pinnedString("player_play_next"), MeloXSymbol.NextTrack, Color(0xFF8E5AF7)) { PlaybackCommands.playNext(song) },
@@ -944,6 +955,13 @@ private fun SearchSwipeSongRow(song: SearchSong, onPlay: () -> Unit, onMore: (()
                 Text(listOfNotNull(song.artists, song.album.takeIf(String::isNotBlank), sourceLabel).joinToString(" · "),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f), fontSize = 13.sp)
             }
+            if (visibleLocalMoreButton && onMore != null) {
+                val moreLabel = "${melox.ui.desktop.desktopString("ui.common.more")}: ${song.name}"
+                Box(Modifier.size(42.dp).testTag("search-local-result-more").semantics { contentDescription = moreLabel }
+                    .clickable(role = Role.Button, onClick = onMore), contentAlignment = Alignment.Center) {
+                    MeloXSymbolIcon(MeloXSymbol.Ellipsis, size = 20, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
@@ -953,6 +971,7 @@ private fun ProviderSearchSongResults(
     values: List<MusicTrack>,
     failures: List<melox.music.provider.UnifiedMusicService.SearchFailure> = emptyList(),
     showSource: Boolean = false,
+    onLocalMore: ((MusicTrack) -> Unit)? = null,
     onPlay: (MusicTrack) -> Unit,
 ) {
     val downloads = remember { melox.download.MeloXProviderDownloadStore.get() }
@@ -966,7 +985,9 @@ private fun ProviderSearchSongResults(
         }
         if (values.isEmpty()) item { Text(pinnedString("search_no_songs"), Modifier.padding(vertical = 20.dp).testTag("search-empty"), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .46f)) }
         items(values, key = { "${it.id.source.storageValue}:${it.id.value}" }) { track ->
-            SearchSwipeSongRow(MeloXLegacyUiBridge.track(track), onPlay = { onPlay(track) }, onMore = null,
+            val localMore = onLocalMore?.takeIf { track.id.source == MusicSource.Local }?.let { action -> { action(track) } }
+            SearchSwipeSongRow(MeloXLegacyUiBridge.track(track), onPlay = { onPlay(track) }, onMore = localMore,
+                visibleLocalMoreButton = localMore != null,
                 endAction = if(track.id.source!=MusicSource.Local) MeloXSwipeAction(pinnedString("search_download_local"), MeloXSymbol.Download, Color(0xFF0EA5E9)) { downloads.startManual(track) } else null,
                 sourceLabel = track.id.source.displayName.takeIf { showSource },
                 modifier = Modifier.testTag("search-track-${track.id.source.storageValue}-${track.id.value}"))
