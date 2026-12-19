@@ -33,7 +33,7 @@ internal fun SettingsGlassGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun SettingsToggleRow(title: String, key: String, default: Boolean, enabled: Boolean = true, subtitle: String? = null) {
-    var value by remember(key) { mutableStateOf(MeloXSettingsPreferences.boolean(key, default)) }
+    var value by remember(key, playerSettingsRestoreRevision) { mutableStateOf(MeloXSettingsPreferences.boolean(key, default)) }
     SettingsExternalToggleRow(pinnedString(title), value, "setting-$key", enabled, subtitle) {
         value = it
         MeloXSettingsPreferences.setBoolean(key, it)

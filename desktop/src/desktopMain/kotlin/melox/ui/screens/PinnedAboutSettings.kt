@@ -27,7 +27,6 @@ import melox.diagnostics.MeloXProcessLogs
 import melox.network.*
 import melox.update.DesktopReleaseChecker
 import melox.update.DesktopStableRelease
-import melox.settings.MeloXSettingsPreferences
 import melox.ui.legal.pinnedString
 import melox.ui.glass.MeloXGlassDialog
 import java.net.URI
@@ -133,9 +132,14 @@ internal fun PinnedAboutSettings() {
         SettingsActionButton(pinnedString("settings_about_open_release", it.tag), Modifier.testTag("about-open-release")) { browse(it.page) }
     }
     Spacer(Modifier.height(24.dp))
+    var showPlayerRestore by remember { mutableStateOf(false) }
     SettingsActionButton(pinnedString("settings_about_restore_player"), Modifier.testTag("about-restore-player")) {
-        MeloXSettingsPreferences.resetRecommendedPlayerSettings(); status = pinnedString("settings_about_restored")
+        showPlayerRestore = true
     }
+    if (showPlayerRestore) RestorePlayerSettingsConfirmation(
+        onDismiss = { showPlayerRestore = false },
+        onRestored = { status = pinnedString("settings_about_restored") },
+    )
     Spacer(Modifier.height(14.dp))
     SettingsGlassGroup {
         Column(Modifier.padding(16.dp)) {

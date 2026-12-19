@@ -46,6 +46,14 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Surface
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.rememberDialogState
 import java.io.File
 import melox.account.NeteaseSessionStore
 import melox.audio.MusicQuality
@@ -415,21 +423,66 @@ private fun DesktopSettingsLayout(
             }
         }
     }
-    if (resetConfirmation) melox.ui.desktop.DesktopMessageDialog("ui.desktop.settings.restore_defaults.confirmation",
-        melox.ui.desktop.desktopString("ui.desktop.settings.restore_defaults.message"), { resetConfirmation = false },
-        confirmKey = "ui.desktop.settings.restore_defaults", onConfirm = { MeloXSettingsPreferences.resetRecommendedPlayerSettings(); resetConfirmation = false })
+    if (resetConfirmation) RestorePlayerSettingsConfirmation(onDismiss = { resetConfirmation = false })
 }
 
 /** Both layouts use the same production actions and settings pages. */
 @Composable
 private fun SettingsAccountActions(session: NeteaseSessionStore) {
+    var resetConfirmation by remember { mutableStateOf(false) }
     SettingsDangerButton(pinnedString("settings_reset_player"), Modifier.testTag("settings-reset")) {
-        MeloXSettingsPreferences.reset()
-        melox.playback.MeloXPlaybackModePreferences.reset()
-        PlaybackCommands.changeQuality(MusicQuality.Standard)
+        resetConfirmation = true
     }
+    if (resetConfirmation) RestorePlayerSettingsConfirmation(onDismiss = { resetConfirmation = false })
     Spacer(Modifier.height(18.dp))
     if (session.isLoggedIn) SettingsDangerButton(pinnedString("settings_sign_out"), Modifier.testTag("settings-sign-out")) { session.clear() }
+}
+
+/** Invalidate locally remembered toggle reads after a confirmed preference restore. */
+internal var playerSettingsRestoreRevision by mutableIntStateOf(0)
+    private set
+
+/** Same scoped, user-confirmed action from the root, wide-layout footer and About. */
+@Composable
+internal fun RestorePlayerSettingsConfirmation(onDismiss: () -> Unit, onRestored: () -> Unit = {}) {
+    val title = melox.ui.desktop.desktopString("ui.desktop.settings.restore_player.title")
+    val owner = remember {
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+            ?: java.awt.Window.getWindows().singleOrNull { it.isShowing && it.isFocusableWindow }
+    }
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val displayHeight = owner?.graphicsConfiguration?.bounds?.height ?: 900
+    val dialogHeight = (260 * fontScale).coerceAtMost((displayHeight - 64).coerceAtLeast(220).toFloat()).dp
+    val confirm = {
+        MeloXSettingsPreferences.resetRecommendedPlayerSettings()
+        PlaybackCommands.changeQuality(MusicQuality.Standard)
+        playerSettingsRestoreRevision++
+        onRestored()
+        onDismiss()
+    }
+    DialogWindow(
+        onCloseRequest = onDismiss,
+        state = rememberDialogState(width = 400.dp, height = dialogHeight),
+        title = title,
+        resizable = false,
+        onPreviewKeyEvent = {
+            if (it.key == Key.Escape && it.type == KeyEventType.KeyUp) { onDismiss(); true } else false
+        },
+    ) {
+        LaunchedEffect(owner) { if (owner != null) window.setLocationRelativeTo(owner) }
+        Surface(Modifier.fillMaxSize().testTag("restore-player-dialog")) {
+            Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    Text(melox.ui.desktop.desktopString("ui.desktop.settings.restore_player.message"), fontSize = 13.sp)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    melox.ui.desktop.DesktopDialogButton("ui.common.cancel", tag = "restore-player-cancel", onClick = onDismiss)
+                    melox.ui.desktop.DesktopDialogButton("ui.desktop.settings.restore_defaults", tag = "restore-player-confirm", prominent = true, onClick = confirm)
+                }
+            }
+        }
+    }
 }
 
 @Composable
