@@ -46,10 +46,16 @@ private enum class DesktopMessagePhase { Loading, Loaded, Failed }
 /** DesktopMessagesView: 270–410pt conversation list, 64pt thread header, real send/history. */
 @Composable
 internal fun MeloXDesktopMessages(onLogin: () -> Unit) {
-    val session = rememberNeteaseSessionStore()
     val revision by NeteaseSessionStore.revision.collectAsState()
+    androidx.compose.runtime.key(revision) { SessionDesktopMessages(revision,onLogin) }
+}
+
+@Composable
+private fun SessionDesktopMessages(revision: Long, onLogin: () -> Unit) {
+    val session = rememberNeteaseSessionStore()
+    val binding = remember(revision) { melox.account.NeteaseMessageSession.capture(revision) }
     val loggedIn = remember(revision) { NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie()) }
-    val ops = remember(revision) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie() }) }
+    val ops = remember(binding) { NeteaseMusicOperationsClient(cookieProvider = binding::credentialForRequest) }
     val scope = rememberCoroutineScope()
     val conversationsScroll = rememberLazyListState()
     var conversations by remember(revision) { mutableStateOf<List<MeloXMessageContact>>(emptyList()) }
@@ -63,7 +69,7 @@ internal fun MeloXDesktopMessages(onLogin: () -> Unit) {
         if (!loggedIn) { conversations = emptyList(); phase = DesktopMessagePhase.Loaded; return }
         phase = DesktopMessagePhase.Loading; error = null
         try {
-            conversations = ops.privateMessageConversations(userId)
+            conversations = ops.privateMessageConversations(userId).also { binding.requireCurrent() }
             phase = DesktopMessagePhase.Loaded
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: desktopString("ui.desktop.messages.load_failed"); phase = DesktopMessagePhase.Failed }
@@ -114,7 +120,7 @@ internal fun MeloXDesktopMessages(onLogin: () -> Unit) {
             }
             Box(Modifier.width(.5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
             if (selected != null) {
-                DesktopConversationPane(requireNotNull(selected), userId, ops, onBack = { selected = null })
+                androidx.compose.runtime.key(requireNotNull(selected).id) { DesktopConversationPane(requireNotNull(selected), userId, ops, onBack = { selected = null }) }
             } else {
                 DesktopMessageUnavailable(desktopString("ui.desktop.messages.select_conversation"),
                     desktopString("ui.desktop.messages.select_conversation.message"))

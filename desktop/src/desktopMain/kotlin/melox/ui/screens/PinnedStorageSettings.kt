@@ -13,7 +13,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import melox.audio.MusicQuality
@@ -25,7 +28,8 @@ import melox.ui.legal.pinnedString
 import java.io.File
 
 private data class StorageUsage(val downloads: Long = 0, val network: Long = 0, val playback: Long = 0,
-    val temporary: Long = 0, val local: Long = 0, val total: Long = 0, val available: Long = 0) {
+    val temporary: Long = 0, val local: Long = 0, val total: Long = 0, val available: Long = 0,
+    val unavailableDownloads: Boolean = false) {
     val managed get() = downloads + network + playback + temporary + local
     val reclaimable get() = network + playback + temporary
 }
@@ -37,36 +41,64 @@ internal fun settingsFormatBytes(bytes: Long) = when {
     else -> "$bytes B"
 }
 
-private fun File.treeBytes(): Long = if (!exists()) 0 else java.nio.file.Files.walk(toPath()).use { paths ->
-    paths.filter { java.nio.file.Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }.mapToLong { java.nio.file.Files.size(it) }.sum()
+private fun File.treeBytes(): Long {
+    val root = toPath().toAbsolutePath().normalize()
+    // Existing class-specific counts. Avoid redirected parents, and prune directory junctions as
+    // well as symlinks: some providers may report junctions as directories even without FOLLOW_LINKS.
+    if (!DesktopDownloadedAudioUsage.isOwnedDirectory(requireNotNull(root.parent))) return 0L
+    if (!java.nio.file.Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return 0L
+    var bytes = 0L
+    java.nio.file.Files.walkFileTree(root, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+        override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes) =
+            if (attrs.isSymbolicLink || dir.toRealPath() != dir) java.nio.file.FileVisitResult.SKIP_SUBTREE
+            else java.nio.file.FileVisitResult.CONTINUE
+
+        override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+            if (attrs.isRegularFile && !attrs.isSymbolicLink) bytes += attrs.size()
+            return java.nio.file.FileVisitResult.CONTINUE
+        }
+    })
+    return bytes
 }
 
 @Composable
 internal fun PinnedStorageSettings() {
     val downloads = remember { MeloXDownloadStore.instance() }
     val data = remember { File(meloXDataDir()) }
-    val cache = remember { File(meloXCacheDir()) }
+    val cache = remember(data) { File(data, "cache") }
     var usage by remember { mutableStateOf(StorageUsage()) }
     var loading by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
+    var temporaryResult by remember { mutableStateOf<String?>(null) }
+    var clearingTemporary by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<String?>(null) }
     var autoCache by remember { mutableStateOf(getPreferences("melox_downloads").getBoolean("downloads_auto_cache", false)) }
     var threshold by remember { mutableIntStateOf(getPreferences("melox_downloads").getInt("downloads_auto_cache_threshold", 3)) }
     var quality by remember { mutableStateOf(getPreferences("melox_downloads").getString("downloads_auto_cache_quality", "Standard") ?: "Standard") }
     val scope = rememberCoroutineScope()
-    suspend fun refresh() {
+    var refreshRequest by remember { mutableStateOf(0L) }
+    fun requestRefresh() { refreshRequest++ }
+    // Snapshot the live legacy records on the UI thread; provider completion is read
+    // from its committed local index on entry and explicit refresh, without starting its jobs.
+    val legacyAudioEntries = downloads.downloads.map { DesktopDownloadedAudioUsage.native(it.song.id, it.fileName) }
+    LaunchedEffect(legacyAudioEntries, refreshRequest) {
         loading = true
-        runCatching {
-            val downloadBytes = downloads.totalByteCount
-            withContext(Dispatchers.IO) {
-                StorageUsage(downloadBytes, listOf("melox_http", "image_cache", "coil3_disk_cache").sumOf { File(cache, it).treeBytes() },
+        try {
+            usage = withContext(Dispatchers.IO) {
+                val audio = DesktopDownloadedAudioUsage.measureCompleted(data.toPath(), legacyAudioEntries)
+                StorageUsage(audio.bytes, listOf("melox_http", "image_cache", "coil3_disk_cache").sumOf { File(cache, it).treeBytes() },
                     File(cache, "melox_media").treeBytes(), File(cache, "automix_analysis").treeBytes(),
-                    listOf("automix_analysis_index.json", "automix_analysis", "netease_library_cache").sumOf { File(data, it).treeBytes() }, data.totalSpace, data.usableSpace)
+                    listOf("automix_analysis_index.json", "automix_analysis", "netease_library_cache").sumOf { File(data, it).treeBytes() },
+                    data.totalSpace, data.usableSpace, audio.unavailable > 0 || audio.providerIndexUnreadable)
             }
-        }.onSuccess { usage = it }.onFailure { message = it.message }
-        loading = false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            message = failure.message
+        } finally {
+            if (currentCoroutineContext().isActive) loading = false
+        }
     }
-    LaunchedEffect(downloads.downloads.size) { refresh() }
     DesktopNetworkUsageSettings()
     Spacer(Modifier.height(12.dp))
     SettingsGlassGroup {
@@ -80,13 +112,24 @@ internal fun PinnedStorageSettings() {
             Text(pinnedString("settings_storage_device", settingsFormatBytes(used), settingsFormatBytes(usage.available)), fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .50f))
             Text(pinnedString("settings_storage_reclaimable", settingsFormatBytes(usage.reclaimable)), fontSize = 12.sp)
+            SettingsActionButton(pinnedString("settings_messages_refresh"), Modifier.testTag("storage-refresh"), enabled = !loading) {
+                requestRefresh()
+            }
         }
     }
     Spacer(Modifier.height(18.dp)); StorageSectionTitle("settings_storage_items"); Spacer(Modifier.height(8.dp))
     SettingsGlassGroup {
         listOf("downloads" to usage.downloads, "network" to usage.network, "playback" to usage.playback, "temporary" to usage.temporary, "local" to usage.local)
-            .forEachIndexed { index, (title, bytes) -> MeloXIosListRow(title = pinnedString("settings_storage_$title"), detail = settingsFormatBytes(bytes),
+            .forEachIndexed { index, (title, bytes) -> MeloXIosListRow(title = pinnedString("settings_storage_$title"),
+                detail = if (loading) pinnedString("settings_storage_calculating") else settingsFormatBytes(bytes),
+                subtitle = if (title == "downloads") pinnedString("settings_storage_downloads_measured_scope") else null,
+                modifier = Modifier.testTag("storage-item-$title"),
                 leadingIcon = if (title == "downloads") MeloXSymbol.Download else MeloXSymbol.Drive, showTopSeparator = index > 0, showChevron = false) }
+    }
+    if (!loading && usage.unavailableDownloads) {
+        Text(pinnedString("settings_storage_downloads_measure_incomplete"),
+            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("storage-downloads-incomplete"),
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
     }
     Spacer(Modifier.height(18.dp)); StorageSectionTitle("settings_storage_cleanup"); Spacer(Modifier.height(8.dp))
     SettingsGlassGroup {
@@ -142,14 +185,34 @@ internal fun PinnedStorageSettings() {
     SettingsActionButton(pinnedString("settings_storage_repair"), Modifier.testTag("storage-repair")) {
         downloads.repairStorage { result -> message = result.fold(onSuccess = {
             pinnedString("settings_storage_repair_done", it.missingRecordsRemoved, it.orphanFilesRemoved, settingsFormatBytes(it.recoveredBytes))
-        }, onFailure = { it.message ?: pinnedString("settings_storage_repair_failed") }); scope.launch { refresh() } }
+        }, onFailure = { it.message ?: pinnedString("settings_storage_repair_failed") }); requestRefresh() }
     }
     Spacer(Modifier.height(10.dp))
-    SettingsActionButton(pinnedString("settings_storage_clear_temp"), Modifier.testTag("storage-clear-temp")) { confirmation = "temp" }
+    SettingsActionButton(pinnedString("settings_storage_clear_temp"), Modifier.testTag("storage-clear-temp"),
+        enabled = !clearingTemporary) { confirmation = "temp" }
+    temporaryResult?.let { text ->
+        Text(text, Modifier.padding(top = 8.dp).testTag("storage-temp-result"), fontSize = 12.sp)
+    }
     confirmation?.let { action ->
         SettingsConfirmation(pinnedString("settings_storage_confirm_${action}_title"), pinnedString("settings_storage_confirm_${action}_body"), onDismiss = { confirmation = null }) {
             confirmation = null
             scope.launch {
+                if (action == "temp") {
+                    clearingTemporary = true
+                    temporaryResult = null
+                    try {
+                        val result = withContext(Dispatchers.IO) { DesktopTemporaryCacheCleanup.clear(data.toPath()) }
+                        temporaryResult = pinnedString(if (result.skipped) "settings_storage_temporary_skipped" else "settings_storage_cleared")
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        temporaryResult = pinnedString("settings_storage_temporary_skipped")
+                    } finally {
+                        clearingTemporary = false
+                    }
+                    requestRefresh()
+                    return@launch
+                }
                 runCatching { withContext(Dispatchers.IO) {
                     if (action in listOf("all", "network")) {
                         melox.lyrics.MeloXLyricsLoad.shared.clearMemoryCache()
@@ -158,9 +221,8 @@ internal fun PinnedStorageSettings() {
                         melox.ui.player.ArtworkDynamicPaletteProvider.clearMemoryCache()
                     }
                     if (action in listOf("all", "playback")) melox.playback.MeloXMediaCache.clear()
-                    if (action == "temp") File(cache, "automix_analysis").deleteRecursively()
                 } }.onSuccess { message = pinnedString("settings_storage_cleared") }.onFailure { message = it.message }
-                refresh()
+                requestRefresh()
             }
         }
     }

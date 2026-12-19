@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
@@ -88,6 +89,7 @@ internal fun MeloXDesktopSongMenu(
     var playlistError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(true) }
+    var wikiOpen by remember { mutableStateOf(false) }
     val feedbackGate = LocalRecommendationFeedbackGate.current
     val feedbackSessionRevision by NeteaseSessionStore.revision.collectAsState()
     val feedbackAvailable = remember(feedbackGate, song, feedbackSessionRevision) { feedbackGate.isAvailable(song) }
@@ -97,14 +99,6 @@ internal fun MeloXDesktopSongMenu(
     var sleepOpen by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
-    val menuFocus = remember { FocusRequester() }
-    val submenuFocus = remember { FocusRequester() }
-    LaunchedEffect(menuOpen, addOpen) {
-        if (menuOpen) {
-            withFrameNanos { }
-            if (addOpen) submenuFocus.requestFocus() else menuFocus.requestFocus()
-        }
-    }
 
     fun operation(action: suspend () -> Unit) {
         if (busy) return
@@ -157,13 +151,23 @@ internal fun MeloXDesktopSongMenu(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = PopupProperties(focusable = true),
     ) {
+        val menuFocus = remember { FocusRequester() }
+        val submenuFocus = remember { FocusRequester() }
+        var menuPlaced by remember { mutableStateOf(false) }
+        var submenuPlaced by remember(addOpen) { mutableStateOf(false) }
+        // The Popup is a separate composition. Wait for its actual focus node,
+        // not an arbitrary host frame which can arrive before the popup attaches.
+        LaunchedEffect(menuPlaced, submenuPlaced, addOpen) {
+            if (addOpen && submenuPlaced) submenuFocus.requestFocus()
+            if (!addOpen && menuPlaced) menuFocus.requestFocus()
+        }
         DesktopMenuSurface(Modifier.width(266.dp).testTag("desktop-song-menu")
             .focusRequester(menuFocus).onPreviewKeyEvent {
                 if (it.key == Key.Escape) {
                     if (it.type == KeyEventType.KeyUp) { if (sleepOpen) sleepOpen = false else onDismiss() }
                     true
                 } else false
-            }.focusable()) content@{
+            }.focusable().onGloballyPositioned { menuPlaced = true }) content@{
             if (sleepOpen) {
                 MeloXSleepTimerRows(onDismiss) { label, id, action ->
                     DesktopSongMenuItem(null, MeloXSymbol.Clock, "sleep-$id", label = label, onClick = action)
@@ -178,7 +182,7 @@ internal fun MeloXDesktopSongMenu(
                 DropdownMenu(addOpen, { addOpen = false }, modifier = Modifier.width(264.dp).testTag("desktop-song-add-menu")
                     .focusRequester(submenuFocus).onPreviewKeyEvent {
                         if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) addOpen = false; true } else false
-                    }.focusable()) {
+                    }.focusable().onGloballyPositioned { submenuPlaced = true }) {
                     DesktopSongMenuItem("ui.playlists.create.title", MeloXSymbol.Plus, "create", if (id != null) loggedIn else sync != null) {
                         addOpen = false; menuOpen = false; creating = true
                     }
@@ -235,6 +239,11 @@ internal fun MeloXDesktopSongMenu(
                     feedbackGate.open(song)?.let { feedbackRequest = it; menuOpen = false }
                 }
             }
+            if (id != null) DesktopSongMenuItem(null, MeloXSymbol.Book, "wiki", !busy,
+                label = melox.ui.legal.pinnedString("desktop_song_wiki_title")) {
+                menuOpen = false
+                wikiOpen = true
+            }
             DesktopSongMenuItem("ui.song.view_information", MeloXSymbol.Info, "information") {
                 song.neteaseSongId?.let { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Song(it, song)) }
                     ?: MeloXSearchLaunchBus.post(song.name, MeloXSearchKind.Songs, track?.id?.source ?: MusicSource.Netease)
@@ -284,6 +293,7 @@ internal fun MeloXDesktopSongMenu(
                 onSourcePlaylistChanged?.invoke(); onDismiss()
             }
         })
+    if (wikiOpen && id != null) DesktopSongWikiDialog(id, song.name, onDismiss)
     if (error != null && !creating) DesktopMessageDialog("ui.library.error.title", requireNotNull(error), onDismiss = { error = null })
 }
 

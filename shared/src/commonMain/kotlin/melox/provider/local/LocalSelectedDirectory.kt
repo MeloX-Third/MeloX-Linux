@@ -26,6 +26,7 @@ internal suspend fun importSelectedLocalDirectory(
     val root = selected.toRealPath()
     require(root.isLocal()) { "请选择本机的有效文件夹" }
     val rootUri = root.toUri().toString()
+    val previousByUri = repository.tracks().associateBy(LocalTrackRecord::contentUri)
     val records = mutableListOf<LocalTrackRecord>()
     val context = coroutineContext
     val paths = selectedAudioFiles(root, supports) { context.ensureActive() }.iterator()
@@ -40,7 +41,9 @@ internal suspend fun importSelectedLocalDirectory(
                     try {
                         val path = candidate.toRealPath()
                         if (!path.startsWith(root) || !Files.isRegularFile(candidate, NOFOLLOW_LINKS)) null
-                        else metadata(path.toFile()).copy(sourceRootUri = rootUri, artworkUri = cover.read(path))
+                        else metadata(path.toFile()).copy(sourceRootUri = rootUri, artworkUri = cover.read(path)).let {
+                            it.prepareRescanEvidence(previousByUri[it.contentUri])
+                        }
                     } catch (_: java.io.IOException) {
                         null // File disappeared, is unreadable, or was replaced during the scan.
                     }
@@ -51,23 +54,10 @@ internal suspend fun importSelectedLocalDirectory(
     coroutineContext.ensureActive()
     repository.transaction {
         val previous = repository.tracks()
-        val existing = previous.associateBy(LocalTrackRecord::fileKey)
-        val current = records.map { scanned ->
-            existing[scanned.fileKey]?.let { old ->
-                scanned.copy(
-                    isFavorite = old.isFavorite,
-                    recognizedNeteaseId = old.recognizedNeteaseId,
-                    recognizedTitle = old.recognizedTitle,
-                    recognizedArtist = old.recognizedArtist,
-                    recognizedAlbum = old.recognizedAlbum,
-                    recognizedArtworkUrl = old.recognizedArtworkUrl,
-                    cachedLyrics = old.cachedLyrics,
-                    durationMs = old.durationMs.takeIf { old.lastModifiedMs == scanned.lastModifiedMs } ?: scanned.durationMs,
-                )
-            } ?: scanned
-        }
-        val newKeys = current.mapTo(hashSetOf(), LocalTrackRecord::fileKey)
-        repository.replaceTracks(previous.filterNot { it.sourceRootUri == rootUri || it.fileKey in newKeys } + current)
+        val existing = previous.associateBy(LocalTrackRecord::contentUri)
+        val current = records.map { it.mergeScannedMetadata(existing[it.contentUri]) }
+        val indexedUris = current.mapTo(hashSetOf(), LocalTrackRecord::contentUri)
+        repository.replaceScannedTracks(previous.filterNot { it.sourceRootUri == rootUri || it.contentUri in indexedUris } + current)
         repository.addScanRoot(LocalScanRoot(root.toString(), LOCAL_EXPLICIT_DIRECTORY))
         current
     }

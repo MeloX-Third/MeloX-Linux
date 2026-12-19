@@ -108,10 +108,21 @@ class LocalProvider(
             tracks.drop((page.coerceAtLeast(1) - 1) * size).take(size).map(::musicTrack), tracks.size.toLong())
     }
 
-    private fun musicTrack(record: LocalTrackRecord) = MusicTrack(MusicResourceId(source, record.fileKey), record.title,
-        listOf(MusicArtistRef(name = record.artist)), album = record.album.takeIf(String::isNotBlank)?.let { MusicAlbumRef(name = it) },
-        artworkUrl = record.artworkUri, durationMs = record.durationMs.takeIf { it > 0 },
-        providerMetadata = ProviderTrackMetadata.Local(record.contentUri, record.fileKey))
+    private fun musicTrack(record: LocalTrackRecord): MusicTrack = MusicTrack(
+        MusicResourceId(source, record.fileKey),
+        record.recognizedTitle?.takeIf(String::isNotBlank) ?: record.title.ifBlank { record.displayName },
+        listOf(MusicArtistRef(name = record.recognizedArtist?.takeIf(String::isNotBlank) ?: record.artist)),
+        album = (record.recognizedAlbum?.takeIf(String::isNotBlank) ?: record.album)
+            .takeIf(String::isNotBlank)?.let { MusicAlbumRef(name = it) },
+        // Do not turn offline catalogue scans or searches into new artwork requests.
+        artworkUrl = record.artworkUri,
+        durationMs = record.durationMs.takeIf { it > 0 },
+        providerMetadata = ProviderTrackMetadata.Local(record.contentUri, record.fileKey),
+    )
+
+    private fun LocalTrackRecord.matchesLocalSearch(query: String): Boolean =
+        listOfNotNull(recognizedTitle, recognizedArtist, recognizedAlbum, title, artist, album, displayName)
+            .any { it.contains(query, ignoreCase = true) }
 
     override suspend fun isFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
         require(track.id.source == source) { "只能读取本地曲目喜爱状态" }
@@ -126,7 +137,7 @@ class LocalProvider(
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> = withContext(Dispatchers.IO) {
         val all = repository.tracks().filter { record ->
-            query.isBlank() || listOf(record.title, record.artist, record.album, record.displayName).any { it.contains(query, true) }
+            query.isBlank() || record.matchesLocalSearch(query)
         }
         val result = all.drop((page.coerceAtLeast(1) - 1) * pageSize.coerceAtLeast(1)).take(pageSize.coerceAtLeast(1)).map(::musicTrack)
         MusicPage(result, page, pageSize, all.size.toLong())
@@ -139,7 +150,7 @@ class LocalProvider(
          LocalCatalogSearchSnapshot(if(key.isEmpty()) emptyList() else repository.tracksForCatalogSearch()
              .asSequence().filter { record ->
                  owner.ensureActive()
-                 listOf(record.title,record.artist,record.album,record.displayName).any {it.contains(key,ignoreCase=true)}
+                 record.matchesLocalSearch(key)
              }.map(::musicTrack).toList())
      }
 
@@ -170,7 +181,7 @@ class LocalProvider(
         local.cachedLyrics?.let { return@withContext it }
         val id = local.recognizedNeteaseId ?: return@withContext LyricsDocument(emptyList())
         AmlldbLyricsClient().lyrics(id).also { document ->
-            if (document.lines.isNotEmpty()) repository.updateLyrics(track.id.value, document)
+            if (document.lines.isNotEmpty()) repository.updateRecognizedLyrics(local, document)
         }
     }
 }

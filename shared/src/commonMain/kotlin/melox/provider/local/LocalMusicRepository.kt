@@ -48,18 +48,43 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
         writeTracks(tracks().map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
     }
 
-    fun updateRecognition(fileKey: String, song: melox.model.SearchSong): Boolean = transaction {
-        val current = tracks().firstOrNull { it.fileKey == fileKey } ?: return@transaction false
-        replaceTracks(tracks().map {
-            if (it.fileKey != fileKey) it else it.copy(
+    /** The reconciliation already preserves only the verified file's favorite. */
+    internal fun replaceScannedTracks(records: List<LocalTrackRecord>) = transaction { writeTracks(records) }
+
+    fun updateRecognition(fileKey: String, song: melox.model.SearchSong): Boolean =
+        track(fileKey)?.let { updateRecognition(it, song) != null } == true
+
+    internal fun updateRecognition(expected: LocalTrackRecord, song: melox.model.SearchSong): LocalTrackRecord? {
+        if (song.id <= 0L) return null
+        val (observed, fingerprint) = expected.checkRecognitionDisk() ?: return null
+        return transaction {
+            val rows = tracks()
+            val current = rows.firstOrNull { it.fileKey == expected.fileKey } ?: return@transaction null
+            if (!current.hasSameIndexedSnapshot(expected) || !current.sameRecognition(expected) ||
+                !current.stillHasDiskStamp(observed)) return@transaction null
+            val updated = current.copy(
                 recognizedNeteaseId = song.id,
                 recognizedTitle = song.name,
                 recognizedArtist = song.artists,
                 recognizedAlbum = song.album,
                 recognizedArtworkUrl = song.artworkUrl,
+                cachedLyrics = current.cachedLyrics.takeIf { current.recognizedNeteaseId == null || current.recognizedNeteaseId == song.id },
+                fileObjectKey = observed.objectKey,
+                fileModifiedStamp = observed.modifiedStamp,
+                recognitionFingerprint = fingerprint,
             )
-        })
-        current.fileKey == fileKey
+            writeTracks(rows.map { if (it.fileKey == current.fileKey) updated else it })
+            updated
+        }
+    }
+
+    internal fun updateRecognizedLyrics(expected: LocalTrackRecord, lyrics: LyricsDocument): Boolean = transaction {
+        val rows = tracks()
+        val current = rows.firstOrNull { it.fileKey == expected.fileKey } ?: return@transaction false
+        if (!current.hasSameIndexedSnapshot(expected) || !current.sameRecognition(expected) ||
+            current.cachedLyrics != expected.cachedLyrics) return@transaction false
+        writeTracks(rows.map { if (it.fileKey == current.fileKey) current.copy(cachedLyrics = lyrics) else it })
+        true
     }
 
     fun updateLyrics(fileKey: String, lyrics: LyricsDocument): Boolean = transaction {
@@ -178,6 +203,9 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
         .put("sourceRootUri", track.sourceRootUri)
         .put("artworkUri", track.artworkUri)
         .put("isFavorite", track.isFavorite)
+        .put("fileObjectKey", track.fileObjectKey)
+        .put("fileModifiedStamp", track.fileModifiedStamp)
+        .put("recognitionFingerprint", track.recognitionFingerprint)
         .put("recognizedNeteaseId", track.recognizedNeteaseId)
         .put("recognizedTitle", track.recognizedTitle)
         .put("recognizedArtist", track.recognizedArtist)
@@ -202,6 +230,9 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
             sourceRootUri = item.optString("sourceRootUri").takeIf(String::isNotBlank),
             artworkUri = item.optString("artworkUri").takeIf(String::isNotBlank),
             isFavorite = item.optBoolean("isFavorite"),
+            fileObjectKey = item.optString("fileObjectKey").takeIf { it.isNotBlank() && it != "null" },
+            fileModifiedStamp = item.optString("fileModifiedStamp").takeIf { it.isNotBlank() && it != "null" },
+            recognitionFingerprint = item.optString("recognitionFingerprint").takeIf { value -> value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' } },
             recognizedNeteaseId = item.optLong("recognizedNeteaseId").takeIf { it > 0L },
             recognizedTitle = item.optString("recognizedTitle").takeIf(String::isNotBlank),
             recognizedArtist = item.optString("recognizedArtist").takeIf(String::isNotBlank),

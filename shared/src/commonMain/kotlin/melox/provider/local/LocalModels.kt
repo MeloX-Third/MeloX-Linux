@@ -22,6 +22,9 @@ data class LocalTrackRecord(
     val recognizedAlbum: String? = null,
     val recognizedArtworkUrl: String? = null,
     val cachedLyrics: LyricsDocument? = null,
+    val fileObjectKey: String? = null,
+    val fileModifiedStamp: String? = null,
+    val recognitionFingerprint: String? = null,
 )
 
 data class LocalScanRoot(

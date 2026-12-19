@@ -34,6 +34,15 @@ import melox.ui.screens.MeloXBrowseArtworkImage
 /** DesktopSongDetailView: collection header, 420pt picker and three desktop content panes. */
 @Composable
 internal fun MeloXDesktopSongDetail(id: Long, initialSong: SearchSong? = null, onBack: () -> Unit) {
+    // A typed non-NetEase record can share the same digits. Do not enter the NetEase route.
+    if (id <= 0L || (initialSong != null && initialSong.neteaseSongId != id)) {
+        Column(Modifier.fillMaxSize().testTag("desktop-song-detail-unavailable"),
+            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(melox.ui.legal.pinnedString("desktop_song_wiki_unsupported"))
+            TextButton(onBack) { Text(melox.ui.legal.pinnedString("action_cancel")) }
+        }
+        return
+    }
     val cookie = remember { { NeteaseSessionStore.readCookie() } }
     var song by remember(id) { mutableStateOf(initialSong?.takeIf { it.neteaseSongId == id }) }
     var similar by remember(id) { mutableStateOf<List<SearchSong>>(emptyList()) }
@@ -46,6 +55,7 @@ internal fun MeloXDesktopSongDetail(id: Long, initialSong: SearchSong? = null, o
     var commentsError by remember(id) { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var tab by remember(id) { mutableIntStateOf(0) }
+    var wikiOpen by remember(id) { mutableStateOf(false) }
     var selectedSong by remember { mutableStateOf<SearchSong?>(null) }
     var menuAnchor by remember { mutableStateOf<IntOffset?>(null) }
     var liked by remember(id) { mutableStateOf<Boolean?>(null) }
@@ -146,6 +156,11 @@ internal fun MeloXDesktopSongDetail(id: Long, initialSong: SearchSong? = null, o
                     }
                 }
             }
+            if (song?.neteaseSongId == id) item("song-wiki") {
+                TextButton({ wikiOpen = true }, Modifier.testTag("desktop-song-detail-wiki")) {
+                    Text(melox.ui.legal.pinnedString("desktop_song_wiki_title"))
+                }
+            }
             val paneError = when (tab) { 0 -> similarError; 1 -> lyricsError; else -> commentsError }
             when {
                 loading -> item("content-loading") {
@@ -193,6 +208,7 @@ internal fun MeloXDesktopSongDetail(id: Long, initialSong: SearchSong? = null, o
         },
     )
     selectedSong?.let { value -> MeloXDesktopSongMenu(value, { selectedSong = null }, menuAnchor) }
+    if (wikiOpen && song?.neteaseSongId == id) DesktopSongWikiDialog(id, song?.name.orEmpty()) { wikiOpen = false }
     operationError?.let { message -> DesktopMessageDialog("ui.error.favorite_failed", message, { operationError = null }) }
 }
 
