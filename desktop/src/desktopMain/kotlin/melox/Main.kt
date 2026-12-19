@@ -143,6 +143,7 @@ fun main() {
                     MeloXApp(onExit = quitApplication)
                 }
             }
+            if (melox.settings.MeloXSettingsRuntime.floatingLyricsEnabled) melox.ui.screens.FloatingLyricsWindow()
         }
     } catch (e: Exception) {
         val sw = StringWriter()
