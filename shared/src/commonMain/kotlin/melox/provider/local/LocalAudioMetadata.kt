@@ -43,6 +43,10 @@ internal class LocalAudioMetadataProbe(
             if (path.toString().startsWith("\\") || path.toString().startsWith("//") ||
                 path != path.toRealPath() || localDiskStamp(path) != expected) return null
             val extension = path.fileName.toString().substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (extension == "amr") {
+                val amr = readLocalAmrDuration(path, expected.size)
+                return amr.takeIf { localDiskStamp(path) == expected }
+            }
             val (format, mime) = when (extension) {
                 "wav" -> "wav" to "audio/wav"
                 "flac" -> "flac" to "audio/flac"

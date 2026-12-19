@@ -12,7 +12,7 @@ class LocalMediaScanner(
     private val repository: LocalMusicRepository = LocalMusicRepository(),
 ) {
     private val audioProbe = LocalAudioMetadataProbe()
-    private val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma")
+    private val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "amr")
 
     /** Called only after the user accepts the picker in Local Library → Songs. */
     suspend fun importSelectedDirectory(directory: File): List<LocalTrackRecord> =
