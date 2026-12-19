@@ -13,6 +13,7 @@ subprojects {
             java.nio.file.Files.createDirectories(parent)
             val profile = java.nio.file.Files.createTempDirectory(parent, "melox-synthetic-profile-")
             java.nio.file.Files.createFile(profile.resolve("isolated-l09-fixture.marker"))
+            java.nio.file.Files.createFile(profile.resolve("isolated-d05-fixture.marker"))
             val data = java.nio.file.Files.createDirectories(profile.resolve("data")).toAbsolutePath().toString()
             val config = java.nio.file.Files.createDirectories(profile.resolve("config")).toAbsolutePath().toString()
             val cache = java.nio.file.Files.createDirectories(profile.resolve("cache")).toAbsolutePath().toString()
