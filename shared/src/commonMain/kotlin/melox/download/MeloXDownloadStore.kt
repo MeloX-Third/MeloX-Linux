@@ -2,6 +2,8 @@ package melox.download
 
 import melox.network.DesktopTrafficCategory
 import melox.network.trafficCategory
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 
@@ -112,12 +114,15 @@ class MeloXDownloadStore internal constructor(
     private val storageCommands = Channel<StorageCommand>(Channel.UNLIMITED)
     private val transferSlots = Semaphore(3)
     private val jobs = ConcurrentHashMap<Long, Job>()
+    private val pausedDestinations = ConcurrentHashMap<Long, DesktopManualDownloadFolder.Selection>()
+    private val runningDestinations = ConcurrentHashMap<Long, DesktopManualDownloadFolder.Selection>()
     private val pendingPlaylistRefs = ConcurrentHashMap<Long, MutableList<MeloXDownloadPlaylistRef>>()
     private val downloadsBySongId = ConcurrentHashMap<Long, MeloXDownloadedSong>()
 
     val downloads = mutableStateListOf<MeloXDownloadedSong>()
     val activeDownloads = mutableStateMapOf<Long, MeloXActiveDownload>()
-    var errorMessage: String? = null
+    val pausedDownloads = mutableStateMapOf<Long, MeloXActiveDownload>()
+    var errorMessage by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
 
     init {
@@ -159,6 +164,7 @@ class MeloXDownloadStore internal constructor(
 
     fun contains(songId: Long): Boolean = downloadsBySongId.containsKey(songId)
     fun isDownloading(songId: Long): Boolean = activeDownloads.containsKey(songId)
+    fun isPaused(songId: Long): Boolean = pausedDownloads.containsKey(songId)
     fun recordFor(songId: Long): MeloXDownloadedSong? = downloadsBySongId[songId]
     fun downloadedQuality(songId: Long): MusicQuality? = recordFor(songId)?.quality
 
@@ -166,7 +172,7 @@ class MeloXDownloadStore internal constructor(
     fun recordPlayback(songId: Long, title: String = "", artist: String = "") {
         val prefs = getPreferences("melox_downloads")
         if (!prefs.getBoolean("downloads_auto_cache", false)) return
-        if (contains(songId) || isDownloading(songId)) return
+        if (contains(songId) || isDownloading(songId) || isPaused(songId)) return
         val counts = getPreferences("melox_auto_cache_counts")
         val key = songId.toString()
         val count = counts.getInt(key, 0) + 1
@@ -256,18 +262,21 @@ class MeloXDownloadStore internal constructor(
         if (isDownloading(song.id) || jobs.containsKey(song.id)) return
 
         errorMessage = null
+        pausedDownloads.remove(song.id)
+        pausedDestinations.remove(song.id)
+        if (selected != null) runningDestinations[song.id] = selected
         activeDownloads[song.id] = MeloXActiveDownload(song, quality)
         val entered=java.util.concurrent.atomic.AtomicBoolean(false)
         lateinit var job: Job
         job=scope.launch(start=CoroutineStart.LAZY) {
             entered.set(true)
             try {
-                transferSlots.withPermit { download(song,quality,selected) }
+                transferSlots.withPermit { download(song, quality, job, selected) }
             } finally {
                 withContext(NonCancellable) {
-                    withContext(Dispatchers.IO) { File(directory,"${song.id}.part").delete() }
                     activeDownloads.remove(song.id)
-                    jobs.remove(song.id,job)
+                    runningDestinations.remove(song.id)
+                    jobs.remove(song.id, job)
                 }
             }
         }
@@ -275,15 +284,38 @@ class MeloXDownloadStore internal constructor(
         job.invokeOnCompletion {
             if(!entered.get()) {
                 activeDownloads.remove(song.id)
-                jobs.remove(song.id,job)
+                runningDestinations.remove(song.id)
+                jobs.remove(song.id, job)
             }
         }
         job.start()
     }
 
+    fun pause(songId: Long) {
+        val job = jobs[songId] ?: return
+        val active = activeDownloads[songId] ?: return
+        pausedDownloads[songId] = active.copy(bytesPerSecond = 0L)
+        runningDestinations[songId]?.let { pausedDestinations[songId] = it }
+        activeDownloads.remove(songId)
+        job.cancel()
+    }
+
+    /** Resume starts a new full transfer only after the original owner has cleaned up. */
+    fun resume(songId: Long) {
+        val paused = pausedDownloads[songId] ?: return
+        val previous = jobs[songId]
+        scope.launch {
+            previous?.join()
+            if (pausedDownloads[songId] !== paused) return@launch
+            startNetease(paused.song, paused.quality, null, pausedDestinations[songId])
+        }
+    }
+
     fun cancel(songId: Long) {
         jobs[songId]?.cancel()
         activeDownloads.remove(songId)
+        pausedDownloads.remove(songId)
+        pausedDestinations.remove(songId)
         pendingPlaylistRefs.remove(songId)
     }
 
@@ -302,6 +334,8 @@ class MeloXDownloadStore internal constructor(
     }
 
     fun removeAll() {
+        pausedDownloads.clear()
+        pausedDestinations.clear()
         jobs.keys.toList().forEach(::cancel)
         pendingPlaylistRefs.clear()
         downloads.clear()
@@ -360,14 +394,15 @@ class MeloXDownloadStore internal constructor(
 
 
 
-    private suspend fun download(song: SearchSong, quality: MusicQuality, selected: DesktopManualDownloadFolder.Selection?) {
-        val temp = File(directory, "${song.id}.part")
+    private suspend fun download(song: SearchSong, quality: MusicQuality, job: Job, selected: DesktopManualDownloadFolder.Selection?) {
+        var staging: File? = null
         var promoted: File?=null
         var committed=false
         try {
             val resolvedSong = runCatching {
                 if (song.artworkUrl.isNullOrBlank()) searchClient.ensureArtwork(song) else song
             }.getOrDefault(song)
+            currentCoroutineContext().ensureActive()
             activeDownloads[song.id] = activeDownloads[song.id]?.copy(song = resolvedSong)
                 ?: MeloXActiveDownload(resolvedSong, quality)
 
@@ -386,47 +421,17 @@ class MeloXDownloadStore internal constructor(
                 .header("Referer", "https://music.163.com/")
                 .build()
 
-            val result = withContext(Dispatchers.IO) {
-                http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("下载失败：HTTP ${response.code}")
-                    val body = response.body ?: throw IOException("下载失败：响应体为空")
-                    val expected = body.contentLength().takeIf { it > 0L }
-                    val startedAt = (System.nanoTime() / 1_000_000L)
-                    temp.outputStream().buffered().use { output ->
-                        body.byteStream().use { input ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE * 4)
-                            var received = 0L
-                            var lastPublished = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
-                                received += count
-                                if (received - lastPublished >= 256L * 1024L) {
-                                    lastPublished = received
-                                    val elapsed = ((System.nanoTime() / 1_000_000L) - startedAt).coerceAtLeast(1L)
-                                    val speed = received * 1_000L / elapsed
-                                    withContext(Dispatchers.Main) {
-                                        activeDownloads[song.id] = MeloXActiveDownload(
-                                            song = resolvedSong,
-                                            quality = quality,
-                                            receivedByteCount = received,
-                                            expectedByteCount = expected,
-                                            bytesPerSecond = speed,
-                                        )
-                                    }
-                                }
-                            }
-                            Triple(received, expected, resolvedSource)
-                        }
+            val received = withContext(Dispatchers.IO) {
+                val temporary = java.nio.file.Files.createTempFile(directory.toPath(), ".native-${song.id}-", ".part").toFile()
+                staging = temporary
+                NativeAudioDownload.transfer(http.newCall(request), temporary) { bytes, expected, speed ->
+                    withContext(Dispatchers.Main) {
+                        if (jobs[song.id] === job) activeDownloads[song.id] =
+                            MeloXActiveDownload(resolvedSong, quality, bytes, expected, speed)
                     }
                 }
             }
-
-            val received = result.first
-            if (received <= 0L) throw IOException("下载得到空文件")
-            val source = result.third
+            val source = resolvedSource
             val ext = source.format
                 ?.lowercase()
                 ?.replace(Regex("[^a-z0-9]"), "")
@@ -434,13 +439,11 @@ class MeloXDownloadStore internal constructor(
                 ?: "audio"
             val finalName = "${song.id}.$ext"
             val finalFile = File(directory, finalName)
-            promoted=finalFile
             withContext(Dispatchers.IO) {
-                finalFile.delete()
-                if (!temp.renameTo(finalFile)) {
-                    temp.copyTo(finalFile, overwrite = true)
-                    temp.delete()
-                }
+                currentCoroutineContext().ensureActive()
+                // Stage and target share the private directory. Never opt into replacing a file.
+                java.nio.file.Files.move(checkNotNull(staging).toPath(), finalFile.toPath())
+                promoted = finalFile
             }
 
             val artworkFileName = downloadArtworkIfAvailable(resolvedSong)
@@ -449,7 +452,7 @@ class MeloXDownloadStore internal constructor(
             } else {
                 null
             }
-            val sourcePlaylists = pendingPlaylistRefs.remove(song.id)
+            val sourcePlaylists = pendingPlaylistRefs[song.id]
                 ?.distinctBy { it.id }
                 .orEmpty()
             sourcePlaylists.forEach { downloadPlaylistArtworkIfAvailable(it) }
@@ -467,11 +470,11 @@ class MeloXDownloadStore internal constructor(
                 sourcePlaylists = sourcePlaylists,
             )
             currentCoroutineContext().ensureActive()
+            if (jobs[song.id] !== job) return
             if (selected != null) {
                 try {
                     withContext(Dispatchers.IO) {
                         val owner=currentCoroutineContext()
-                        if(result.second != null && result.second != received) throw IOException("下载未完成")
                         folders.publishNative(selected,finalFile,resolvedSong.name,received) { owner.ensureActive() }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
@@ -482,16 +485,20 @@ class MeloXDownloadStore internal constructor(
             downloads.removeAll { it.song.id == song.id }
             downloads.add(0, record)
             downloadsBySongId[song.id] = record
-            committed=true
+            committed = true
+            pendingPlaylistRefs.remove(song.id)
             activeDownloads.remove(song.id)
             enqueuePersist()
         } catch (_: CancellationException) {
-            pendingPlaylistRefs.remove(song.id)
+            // Pause preserves metadata; explicit cancellation drops it.
         } catch (error: Throwable) {
             pendingPlaylistRefs.remove(song.id)
             errorMessage = "《${song.name}》下载失败：${error.message ?: error::class.java.simpleName}"
         } finally {
-            if(!committed) withContext(NonCancellable + Dispatchers.IO) { promoted?.delete() }
+            withContext(NonCancellable + Dispatchers.IO) {
+                staging?.delete()
+                if (!committed) promoted?.delete()
+            }
         }
     }
 

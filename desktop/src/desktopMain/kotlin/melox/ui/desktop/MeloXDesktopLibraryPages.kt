@@ -116,10 +116,27 @@ internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore?
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(download.song.name, Modifier.weight(1f))
                     download.fractionCompleted?.let { Text("${(it * 100).toInt()}%") }
+                    DesktopSettingsButton(desktopPlatformString("download-pause"), Modifier.testTag("desktop-download-pause:${download.song.id}")) {
+                        store.pause(download.song.id)
+                    }
                     DesktopDialogButton("ui.common.cancel", tag = "desktop-download-cancel:${download.song.id}") { store.cancel(download.song.id) }
                 }
             } }
         }
+        store.pausedDownloads.values.toList().forEach { download -> item("paused:${download.song.id}") {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(download.song.name)
+                    Text(desktopPlatformString("download-paused-note"), fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+                }
+                DesktopSettingsButton(desktopPlatformString("download-resume"), Modifier.testTag("desktop-download-resume:${download.song.id}")) {
+                    store.resume(download.song.id)
+                }
+                DesktopDialogButton("ui.common.cancel", tag = "desktop-download-cancel:${download.song.id}") { store.cancel(download.song.id) }
+            }
+        } }
     }, rowActions = { song ->
         DesktopSettingsButton(desktopString("ui.downloads.export.action"), Modifier.testTag("desktop-download-export:${song.id}")) { exportSongs(listOf(song)) }
         DesktopSettingsButton(desktopString("ui.downloads.delete"), Modifier.testTag("desktop-download-remove:${song.id}"), destructive = true) { deleting = song } })
