@@ -541,6 +541,18 @@ fun SearchScreen(
                 providerSongs = visibleProviderSongs,
                 localSearchPager = pager,
                 media = media,
+                providerMedia = when (kind) {
+                    MeloXSearchKind.Playlists -> providerPlaylists.map { melox.ui.desktop.DesktopSearchProviderMedia(it.id, it.title, it.creatorName.orEmpty(), it.artworkUrl) }
+                    MeloXSearchKind.Albums -> providerAlbums.map { melox.ui.desktop.DesktopSearchProviderMedia(it.id, it.title, it.artists.joinToString(" / ") { artist -> artist.name }, it.artworkUrl, (it.trackCount ?: 0).toLong()) }
+                    MeloXSearchKind.Artists -> providerArtists.map { melox.ui.desktop.DesktopSearchProviderMedia(it.id, it.name, "", it.artworkUrl, (it.songCount ?: 0).toLong()) }
+                    else -> emptyList()
+                },
+                onOpenProviderMedia = { id -> when (kind) {
+                    MeloXSearchKind.Playlists -> selectedProviderPlaylist = providerPlaylists.singleOrNull { it.id == id }
+                    MeloXSearchKind.Albums -> selectedProviderAlbum = providerAlbums.singleOrNull { it.id == id }
+                    MeloXSearchKind.Artists -> selectedProviderArtist = providerArtists.singleOrNull { it.id == id }
+                    else -> Unit
+                } },
                 onPlaySong = { song -> PlaybackCommands.playQueue(songs, song.id) },
                 onPlayProvider = { track -> ProviderPlaybackCommands.playQueue(
                     tracks = visibleProviderSongs, selectedTrackId = track.id,
