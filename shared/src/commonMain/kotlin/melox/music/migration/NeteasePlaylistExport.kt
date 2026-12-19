@@ -172,11 +172,15 @@ class NeteasePlaylistExport(
     private suspend fun match(name:String, tracks:List<TransferTrack>, id:String, binding:String?): ExportPreview {
         fun checkSessions() { check(id==remote.identity()) { "网易云账号已变更" }; binding?.let(jellyfin::verify) }
         val cache=mutableMapOf<TransferTrack,TransferTrack?>()
+        // One read per submitted query, but recording-code and duration decisions remain per occurrence.
+        val catalog=mutableMapOf<Pair<String,String>,List<TransferTrack>>()
         val entries=tracks.map { t ->
             currentCoroutineContext().ensureActive(); checkSessions()
             if (t !in cache) {
                 cache[t] = if(t.title.isBlank() || t.artist.isBlank()) null else {
-                    val candidates=remote.find(t.title,t.artist).filter { (it.key.toLongOrNull() ?: 0L)>0 }
+                    val candidates=catalog.getOrPut(t.title to t.artist) {
+                        remote.find(t.title,t.artist).filter { (it.key.toLongOrNull() ?: 0L)>0 }
+                    }
                     LocalPlaylistTransfer.preview("match",listOf(t),candidates).rows.single().local
                 }
             }
