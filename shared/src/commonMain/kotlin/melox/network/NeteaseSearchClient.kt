@@ -105,6 +105,7 @@ class NeteaseSearchClient(
                     SearchSong(
                         id = id,
                         name = song.optString("name", "未知歌曲"),
+                        isrc = melox.music.model.catalogRecordingCode(song.optString("isrc")),
                         artists = artists.ifBlank { "未知歌手" },
                         album = album,
                         albumId = albumObject?.optLong("id")?.takeIf { it > 0L },

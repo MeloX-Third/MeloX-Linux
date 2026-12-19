@@ -155,6 +155,7 @@ data class MusicTrack(
     val durationMs: Long? = null,
     val availability: TrackAvailability = TrackAvailability.Unknown,
     val providerMetadata: ProviderTrackMetadata = ProviderTrackMetadata.Empty,
+    val isrc: String? = null,
 ) {
     val artistText: String
         get() = artists.joinToString(" / ") { it.name }.ifBlank { "未知歌手" }

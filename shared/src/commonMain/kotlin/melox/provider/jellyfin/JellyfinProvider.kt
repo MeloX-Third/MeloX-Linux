@@ -49,7 +49,7 @@ class JellyfinProvider(
         val session = requireSession()
         requireServerUrl(playlist.artworkUrl, session)
         val size = pageSize.coerceIn(1, 200)
-        val json = api.get(session, path("Playlists", playlist.id.value, "Items"), pagination(page, size) + ("UserId" to session.userId))
+        val json = api.get(session, path("Playlists", playlist.id.value, "Items"), pagination(page, size) + mapOf("UserId" to session.userId, "Fields" to "ProviderIds"))
         requireCurrentSession(session)
         return MusicPlaylistDetail(playlist, items(json).map { toTrack(it, playlist.id.value, session) }, total(json))
     }
@@ -164,6 +164,7 @@ class JellyfinProvider(
                 item.optString("AlbumId").takeIf(String::isNotBlank)?.let { MusicResourceId(source, it) }, it, artwork) },
             artworkUrl = artwork, durationMs = item.optLong("RunTimeTicks").takeIf { it > 0 }?.div(10_000),
             availability = TrackAvailability.Playable,
+            isrc = melox.music.model.catalogRecordingCode(item.optJSONObject("ProviderIds")?.optString("ISRC")),
             providerMetadata = ProviderTrackMetadata.Jellyfin(session.serverId.ifBlank { session.baseUrl }, playlistId, item.optString("PlaylistItemId").takeIf(String::isNotBlank)))
     }
     private fun toAlbum(item: JSONObject, session: JellyfinSession) = MusicAlbumSummary(MusicResourceId(source, item.optString("Id")), item.optString("Name"), imageUrl(item, session),

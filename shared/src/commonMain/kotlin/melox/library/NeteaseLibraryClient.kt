@@ -493,6 +493,7 @@ class NeteaseLibraryClient(
         return SearchSong(
             id = id,
             name = value.optString("name").ifBlank { "未知歌曲" },
+            isrc = melox.music.model.catalogRecordingCode(value.optString("isrc")),
             artists = artists.ifBlank { "未知歌手" },
             album = album?.optString("name").orEmpty(),
             albumId = album?.optLong("id")?.takeIf { it > 0L },

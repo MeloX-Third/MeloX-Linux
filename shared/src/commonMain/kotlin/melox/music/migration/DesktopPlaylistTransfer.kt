@@ -81,7 +81,7 @@ class DesktopPlaylistTransfer(
             guard()
             check(detail.summary.id.toString() == list.id.value)
             check(detail.songs.size >= detail.summary.trackCount) { "音源未返回整张歌单，请稍后重试" }
-            detail.songs.map { TransferTrack(it.id.toString(), it.name, it.artists.substringBefore(" / "), it.durationMs) }
+            detail.songs.map { TransferTrack(it.id.toString(), it.name, it.artists.substringBefore(" / "), it.durationMs, it.isrc) }
         } else {
             val provider = registry.require(source) as PlaylistCapability
             buildList {
@@ -100,7 +100,7 @@ class DesktopPlaylistTransfer(
                     val ids = result.tracks.map { it.id }
                     val more = result.total?.let { size.toLong() + ids.size < it } ?: (ids.size == 50)
                     check(!more || (ids.isNotEmpty() && seen.add(ids))) { "曲目分页未前进" }
-                    result.tracks.forEach { add(TransferTrack(it.id.value, it.title, it.artists.firstOrNull()?.name.orEmpty(), it.durationMs)) }
+                    result.tracks.forEach { add(TransferTrack(it.id.value, it.title, it.artists.firstOrNull()?.name.orEmpty(), it.durationMs, it.isrc)) }
                     if (!more) {
                         check(declaredTotal?.let { size.toLong() == it } != false) { "音源未返回整张歌单，请重试" }
                         break

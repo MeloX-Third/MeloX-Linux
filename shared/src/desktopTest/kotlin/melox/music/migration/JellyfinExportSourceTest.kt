@@ -33,7 +33,8 @@ class JellyfinMigrationFixture(val size:Int=51) {
                 for(i in offset until minOf(offset+50,size)) {
                     val key=when {i==size-1->"missing"; i==size-2->"0"; else->i.toString()}
                     rows.put(JSONObject().put("Id","private-source-$key").put("Name","Song $key")
-                        .put("AlbumArtist","Fixture artist").put("RunTimeTicks",400_000_000L))
+                        .put("AlbumArtist","Fixture artist").put("RunTimeTicks",400_000_000L)
+                        .put("ProviderIds",JSONObject().put("ISRC",if(i==0) "usabc2000001" else "bad")))
                 }
                 if(badCount && offset>0) size-1 else size
             }
@@ -59,6 +60,16 @@ class JellyfinMigrationFixture(val size:Int=51) {
     fun close() { prefs.clear();localPrefs.clear() }
 }
 class JellyfinExportSourceTest {
+    @Test fun serverRecordingCodesSurviveSourceReadWithoutTargetWrites()=runBlocking<Unit>{
+        val f=JellyfinMigrationFixture(size=4)
+        try {
+            val reader=f.reader()
+            val tracks=reader.tracks(reader.lists().single())
+            assertEquals(listOf("USABC2000001",null,null,null),tracks.map { it.isrc })
+            assertTrue(f.queries.isEmpty());assertEquals(0,f.creates);assertTrue(f.appended.isEmpty())
+        } finally { f.close() }
+    }
+
     @Test fun fullSourcePaginationIsReadOnlyAndSafeToSubmit()=runBlocking<Unit>{
         val f=JellyfinMigrationFixture()
         try {

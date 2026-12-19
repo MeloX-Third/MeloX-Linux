@@ -5,7 +5,7 @@ import java.util.Locale
 import java.util.UUID
 
 /** A plan contains all source occurrences, including unmatched and repeated rows. No remote writes. */
-data class TransferTrack(val key: String, val title: String, val artist: String, val durationMs: Long?)
+data class TransferTrack @JvmOverloads constructor(val key: String, val title: String, val artist: String, val durationMs: Long?, val isrc: String? = null)
 data class TransferRow(val original: TransferTrack, val local: TransferTrack?)
 data class LocalTransferPlan(val operationId: String, val name: String, val rows: List<TransferRow>) {
     val matched: Int get() = rows.count { it.local != null }
@@ -22,13 +22,23 @@ object LocalPlaylistTransfer {
                 checkActive: () -> Unit = {}): LocalTransferPlan {
         require(name.isNotBlank())
         val index = local.groupBy { checkActive(); group(it) }
+        val codes = local.mapNotNull { option ->
+            checkActive()
+            melox.music.model.catalogRecordingCode(option.isrc)?.let { it to option }
+        }.groupBy({ it.first }, { it.second })
         val rows = source.map { original ->
             checkActive()
+            val code = melox.music.model.catalogRecordingCode(original.isrc)
+            val exact = code?.let(codes::get).orEmpty().distinctBy { it.key }
+            // Distinct identical-ID releases are ambiguous: preserve the row for review.
+            if (exact.isNotEmpty()) return@map TransferRow(original, exact.singleOrNull())
             val key = group(original)
             val found = if (key.first.isEmpty() || key.second.isEmpty()) emptyList()
                 else index[key].orEmpty().distinctBy { it.key }
             val duration = duration(original)
             val ranked = found.mapNotNull { option ->
+                // If both parties supplied a valid code, a mismatch must not be hidden by identical text.
+                if (code != null && melox.music.model.catalogRecordingCode(option.isrc) != null) return@mapNotNull null
                 val other = duration(option)
                 val delta = if (duration != null && other != null) kotlin.math.abs(duration - other) else null
                 if (delta != null && delta > 3_000L) null else option to (delta ?: Long.MAX_VALUE)

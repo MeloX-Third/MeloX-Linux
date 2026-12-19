@@ -22,6 +22,7 @@ data class SearchSong(
     val artistId: Long? = null,
     val trackNumber: Int? = null,
     val disc: String? = null,
+    val isrc: String? = null,
 ) {
     /** Only provider-native NetEase IDs may reach its write/comment endpoints. */
     val neteaseSongId: Long?

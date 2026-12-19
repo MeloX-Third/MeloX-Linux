@@ -35,7 +35,7 @@ internal class NeteasePrivateDestination(
     override suspend fun find(title: String, artist: String) =
         NeteaseProvider(cookieProvider = ::cookie, httpClient = client).searchSongs("$title $artist", pageSize = 20).items
             .filter { it.availability == TrackAvailability.Playable || it.availability == TrackAvailability.Unknown }
-            .map { TransferTrack(it.id.value, it.title, it.artists.firstOrNull()?.name.orEmpty(), it.durationMs) }
+            .map { TransferTrack(it.id.value, it.title, it.artists.firstOrNull()?.name.orEmpty(), it.durationMs, it.isrc) }
     private fun mutations(session: String): NeteaseMusicOperationsClient {
         // Each request rechecks the account session against the one reviewed. Never log or persist the cookie.
         val transport = client.newBuilder()

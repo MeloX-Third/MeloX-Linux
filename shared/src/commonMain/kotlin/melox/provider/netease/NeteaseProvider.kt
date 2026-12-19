@@ -97,6 +97,7 @@ class NeteaseProvider(
                 durationMs = song.durationMs.takeIf { it > 0L },
                 availability = TrackAvailability.Playable,
                 providerMetadata = ProviderTrackMetadata.Netease(song.id),
+                isrc = song.isrc,
             )
         }
         return MusicPage(
@@ -131,6 +132,7 @@ class NeteaseProvider(
                         artworkUrl = song.artworkUrl,
                         durationMs = song.durationMs.takeIf { it > 0L },
                         providerMetadata = ProviderTrackMetadata.Netease(song.id),
+                        isrc = song.isrc,
                     )
                 },
                 page = page,
