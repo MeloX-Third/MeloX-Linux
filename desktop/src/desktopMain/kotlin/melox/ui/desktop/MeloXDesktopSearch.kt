@@ -139,8 +139,9 @@ private fun DesktopSearchField(value: String, onChange: (String) -> Unit, onSubm
                 Surface(Modifier.width(332.dp).testTag("desktop-search-suggestions"), shape = RoundedCornerShape(8.dp),
                     shadowElevation = 6.dp, border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .18f))) {
                     Column(Modifier.heightIn(max = 260.dp).desktopVerticalScroll().padding(vertical = 4.dp)) {
-                        suggestions.forEach { suggestion ->
-                            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp).clickable { suggestionsDismissed = true; onSuggestion(suggestion) }
+                        suggestions.forEachIndexed { index, suggestion ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp).testTag("desktop-search-suggestion:$index")
+                                .clickable { suggestionsDismissed = true; onSuggestion(suggestion) }
                                 .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MeloXSymbolIcon(MeloXSymbol.Search, size = 11, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f))

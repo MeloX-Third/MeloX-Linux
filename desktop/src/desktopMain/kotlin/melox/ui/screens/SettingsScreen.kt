@@ -556,7 +556,7 @@ private fun GeneralSettings() {
         }
         SettingsChoice("settings_general_launch", "general_default_tab", MeloXSettingsRuntime.defaultTab,
             listOf("Home", "Explore", "Library", "Settings").map { it to pinnedString("settings_tabs_${it.lowercase()}") }) {
-            MeloXSettingsPreferences.setString("general_default_tab", it)
+            melox.settings.MeloXContentLayout.chooseStartupTab(it)
         }
         SettingsToggleRow("settings_general_remember_tab", "general_remember_tab", true)
         SettingsChoice("settings_general_swipe", "general_swipe_full_action", MeloXSettingsRuntime.swipeFullAction,

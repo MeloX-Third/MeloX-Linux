@@ -118,14 +118,16 @@ private fun LayoutOrderRows(key: String, order: List<String>) {
                     val target = index + direction
                     val enabled = target in order.indices
                     // Pinned Android draws these with SF Symbols, not text arrows.
-                    MeloXActionIcon(label, Modifier.size(18.dp)
+                    Box(Modifier.size(40.dp)
                         .testTag("layout-$key-$page-${if (direction < 0) "up" else "down"}")
                         .semantics { contentDescription = "${layoutPageTitle(page)}${if (direction < 0) "上移" else "下移"}" }
                         .clickable(enabled = enabled, role = Role.Button) {
                             val moved = order.toMutableList().apply { add(target, removeAt(index)) }
                             MeloXSettingsPreferences.setString(key, moved.joinToString(","))
-                        }.padding(10.dp),
-                        MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .25f))
+                        }, contentAlignment = Alignment.Center) {
+                        MeloXActionIcon(label, Modifier.size(18.dp),
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .25f))
+                    }
                 }
             }
     }

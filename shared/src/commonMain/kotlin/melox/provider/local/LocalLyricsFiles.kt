@@ -1,26 +1,39 @@
 package melox.provider.local
 
 import melox.lyrics.LrcLyricsParser
+import melox.lyrics.LyricifyLyricsParser
 import melox.lyrics.LyricSource
 import melox.lyrics.LyricsDocument
 import melox.lyrics.TtmlLyricsParser
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.nio.charset.CharacterCodingException
 
 /** Local portable plaintext formats only. No account, online fetch, or external package. */
 internal object LocalLyricsFiles {
-    private fun text(bytes:ByteArray):String {
+    private fun text(bytes: ByteArray, legacyChinese: Boolean): String {
         val b0=bytes.getOrNull(0)?.toInt()?.and(255)
         val b1=bytes.getOrNull(1)?.toInt()?.and(255)
         val charset=if((b0==0xff && b1==0xfe)||(b0==0xfe && b1==0xff)) Charsets.UTF_16 else Charsets.UTF_8
-        return charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+        fun decode(using: java.nio.charset.Charset) = using.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
+        return try {
+            decode(charset)
+        } catch (badEncoding: CharacterCodingException) {
+            if (!legacyChinese || charset != Charsets.UTF_8) throw badEncoding
+            decode(charset("GB18030"))
+        }
     }
     fun read(location:String):LyricsDocument? =
-        LocalSidecarCandidates.read(location,setOf("lrc","ttml")) { ext, bytes ->
-            val decoded=text(bytes)
-            (if(ext=="ttml") TtmlLyricsParser.parse(decoded) else LrcLyricsParser.parse(decoded))
-                .copy(source=LyricSource.Local,pseudoTimingAllowed=false)
+        LocalSidecarCandidates.read(location, setOf("lrc", "ttml", "lys", "lyl")) { ext, bytes ->
+            val decoded = text(bytes, legacyChinese = ext == "lys" || ext == "lyl")
+            when (ext) {
+                "ttml" -> TtmlLyricsParser.parse(decoded)
+                "lys" -> LyricifyLyricsParser.parseSyllable(decoded)
+                "lyl" -> LyricifyLyricsParser.parseLines(decoded)
+                else -> LrcLyricsParser.parse(decoded)
+            }.copy(source = LyricSource.Local, pseudoTimingAllowed = false)
         }.maxWithOrNull(compareBy<LyricsDocument> {document->document.lines.count{it.syllables.isNotEmpty()}}
             .thenBy {it.lines.size})
 }

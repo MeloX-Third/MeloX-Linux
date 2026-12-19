@@ -52,6 +52,18 @@ object MeloXContentLayout {
         else -> listOf("Playlists")
     }
 
+    /** Setting an explicit launch tab replaces any remembered tab from a previous session. */
+    fun chooseStartupTab(tab: String) {
+        require(tab in setOf("Home", "Explore", "Library", "Settings"))
+        MeloXSettingsPreferences.setString("general_default_tab", tab)
+        MeloXSettingsPreferences.setString("general_last_tab", tab)
+    }
+
+    fun startupTab(): String = MeloXSettingsRuntime.defaultTab.let { default ->
+        if (MeloXSettingsRuntime.rememberLastTab) MeloXSettingsPreferences.string("general_last_tab", default)
+        else default
+    }
+
     fun libraryLastPageKey(source: MusicSource): String = if (source == MusicSource.Netease) {
         "library_last_page"
     } else "library_last_page_${source.storageValue}"

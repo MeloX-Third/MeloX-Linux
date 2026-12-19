@@ -98,6 +98,7 @@ internal fun MeloXInterfaceLayout(
     backdrop: MeloXLayerBackdrop,
     modifier: Modifier = Modifier,
     collectionOverlay: @Composable () -> Unit = {},
+    rootTabs: List<AppTab> = MeloXContentLayout.visibleTabs(source).map(AppTab::valueOf),
     content: @Composable () -> Unit,
 ) {
     val desktop = MeloXSettingsRuntime.desktopLayoutEnabled
@@ -111,7 +112,7 @@ internal fun MeloXInterfaceLayout(
     val duration = if (MeloXSettingsRuntime.reduceMotion) 0 else 280
     Row(Modifier.fillMaxSize().testTag(if (desktop) "interface-desktop" else "interface-current")) {
         if (desktop) CompositionLocalProvider(LocalMeloXLayerBackdrop provides backdrop) {
-            DesktopSidebar(selectedTab, source, libraryPage, onSelect, account) { accountSheet = true }
+            DesktopSidebar(selectedTab, source, libraryPage, rootTabs, onSelect, account) { accountSheet = true }
         }
         key("retained-page") {
             Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
@@ -159,7 +160,7 @@ internal fun MeloXInterfaceLayout(
 }
 
 @Composable
-private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage: String?,
+private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage: String?, rootTabs: List<AppTab>,
     onSelect: (AppTab, String?) -> Unit, session: melox.account.NeteaseSessionStore, onAccount: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.zIndex(1f).padding(start = 8.dp, top = 8.dp + melox.ui.desktop.LocalMeloXCaptionInset.current, bottom = 8.dp).width(DesktopMetrics.Sidebar.dp).fillMaxHeight()
@@ -168,13 +169,20 @@ private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage
         Column(Modifier.weight(1f).desktopVerticalScroll().padding(horizontal = 9.dp, vertical = 38.dp)) {
             fun selected(tab: AppTab, page: String? = null) = tab == selectedTab && (page == null || libraryPage == page)
             DesktopNavigationRow("Search", "ui.navigation.search", MeloXSymbol.Search, selected(AppTab.Search)) { onSelect(AppTab.Search, null) }
-            val rootPages = MeloXContentLayout.visibleTabs(source)
-            if ("Home" in rootPages)
-                DesktopNavigationRow("Home", "ui.navigation.home", MeloXSymbol.Home, selected(AppTab.Home)) { onSelect(AppTab.Home, null) }
-            if ("Explore" in rootPages)
-                DesktopNavigationRow("Explore", "ui.navigation.explore", MeloXSymbol.SquareGrid, selected(AppTab.Explore)) { onSelect(AppTab.Explore, null) }
-            if (MeloXSettingsRuntime.podcastsEnabled && source == MusicSource.Netease)
-                DesktopNavigationRow("Radio", "ui.navigation.podcasts", MeloXSymbol.Podcast, selected(AppTab.Podcasts)) { onSelect(AppTab.Podcasts, null) }
+            for (entry in desktopSidebarRootEntries(rootTabs)) {
+                val symbol = when (entry.tab) {
+                    AppTab.Home -> MeloXSymbol.Home
+                    AppTab.Explore -> MeloXSymbol.SquareGrid
+                    AppTab.Library -> MeloXSymbol.Library
+                    AppTab.Podcasts -> MeloXSymbol.Podcast
+                    AppTab.Downloads -> MeloXSymbol.Download
+                    AppTab.Cloud -> MeloXSymbol.ICloud
+                    AppTab.Settings -> MeloXSymbol.Settings
+                    AppTab.Search -> MeloXSymbol.Search
+                }
+                val picked = selected(entry.tab) && (entry.tab != AppTab.Library || libraryPage == null)
+                DesktopNavigationRow(entry.rowId, entry.labelKey, symbol, picked) { onSelect(entry.tab, null) }
+            }
             Text(desktopString("ui.navigation.library"), Modifier.padding(top = 22.dp, start = 4.dp, bottom = 6.dp),
                 color = colors.onSurface.copy(alpha = .4f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             val pages = MeloXContentLayout.libraryPages(source)
@@ -215,7 +223,8 @@ private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage
 }
 
 @Composable
-private fun DesktopNavigationRow(id: String, key: String, symbol: MeloXSymbol, isSelected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun DesktopNavigationRow(id: String, key: String?, symbol: MeloXSymbol, isSelected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val title = key?.let(::desktopString) ?: desktopPlatformString("settings")
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .34f)
@@ -223,11 +232,11 @@ private fun DesktopNavigationRow(id: String, key: String, symbol: MeloXSymbol, i
         .background(if (isSelected) Color(0xFFDC0011) else if (hovered && enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = .06f) else Color.Transparent)
         .testTag("desktop-nav:$id").semantics {
             selected = isSelected
-            contentDescription = desktopString(key) + if (enabled) "" else ": " + desktopPlatformString("unavailable")
+            contentDescription = title + if (enabled) "" else ": " + desktopPlatformString("unavailable")
         }.hoverable(interaction).clickable(enabled = enabled, role = Role.Tab, onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MeloXSymbolIcon(symbol, size = 16, color = color, nativeGlyph = true)
-        Text(desktopString(key), color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
