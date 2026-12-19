@@ -366,7 +366,7 @@ fun SearchScreen(
         when (kind) {
             MeloXSearchKind.Songs -> {
                 media = emptyList()
-                if (unifiedEnabled && !MeloXSettingsRuntime.desktopLayoutEnabled) {
+                if (unifiedEnabled) {
                     songs = emptyList()
                     providerSongs = emptyList()
                     runCatching { unifiedService.searchSongs(keyword, unifiedSources, page = providerPage, pageSizePerProvider = 25) }
