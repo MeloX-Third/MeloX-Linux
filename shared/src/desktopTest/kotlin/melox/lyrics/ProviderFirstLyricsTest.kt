@@ -1,9 +1,11 @@
 package melox.lyrics
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -58,23 +60,61 @@ class ProviderFirstLyricsTest {
     }
 
     @Test fun cancelledScreenNeverReceivesUpgradeForPreviousTrack() = runTest {
-        val loader = MeloXLyricsLoad(object : LyricDocumentSources() {
-            override suspend fun provider(track: MusicTrack, registry: MusicProviderRegistry?, preference: MeloXLyricPreference) = document("provider", LyricSource.Netease)
-            override suspend fun amll(track: MusicTrack, registry: MusicProviderRegistry?, preference: MeloXLyricPreference): LyricsDocument {
-                delay(10_000)
-                return document("old-upgrade", LyricSource.AmlL, true)
-            }
-            override suspend fun matchedQq(track: MusicTrack, registry: MusicProviderRegistry?) = LyricsDocument(emptyList())
-        }, backgroundScope)
-        val received = mutableListOf<LyricsDocument>()
-        val collection = backgroundScope.async { loader.observe(track).toList(received) }
-        runCurrent()
-        advanceTimeBy(2_001)
-        runCurrent()
-        collection.cancel()
-        advanceTimeBy(20_000)
-        runCurrent()
-        assertEquals(listOf("provider"), received.map { it.lines.single().text })
+        val previousAutomatic = MeloXSettingsRuntime.automaticLyricSelectionEnabled
+        MeloXSettingsRuntime.automaticLyricSelectionEnabled = true
+        try {
+            val replacement = track.copy(id = MusicResourceId(MusicSource.Netease, "next-lyrics-fixture"))
+            val calls = mutableMapOf<MusicResourceId, Int>()
+            var cancelledSourceProduced = false
+            val loader = MeloXLyricsLoad(object : LyricDocumentSources() {
+                override suspend fun provider(track: MusicTrack, registry: MusicProviderRegistry?, preference: MeloXLyricPreference) =
+                    document(if (track.id == replacement.id) "replacement" else "provider", LyricSource.Netease)
+                override suspend fun amll(track: MusicTrack, registry: MusicProviderRegistry?, preference: MeloXLyricPreference): LyricsDocument {
+                    val count = calls.getOrDefault(track.id, 0) + 1
+                    calls[track.id] = count
+                    if (count == 1) {
+                        // Lose the short first-paint authoring window; the second call is the lazy upgrade.
+                        delay(20_000)
+                        error("initial authored lookup should be canceled")
+                    }
+                    if (track.id == replacement.id) {
+                        delay(7_000)
+                        return document("new-upgrade", LyricSource.AmlL, true)
+                    }
+                    return withContext(NonCancellable) {
+                        delay(4_000)
+                        cancelledSourceProduced = true
+                        document("old-upgrade", LyricSource.AmlL, true)
+                    }
+                }
+                override suspend fun matchedQq(track: MusicTrack, registry: MusicProviderRegistry?) = LyricsDocument(emptyList())
+            }, backgroundScope)
+            val old = mutableListOf<LyricsDocument>()
+            val oldCollection = backgroundScope.async { loader.observe(track).toList(old) }
+            advanceTimeBy(2_001)
+            runCurrent()
+            assertEquals(listOf("provider"), old.map { it.lines.single().text })
+            assertEquals(2, calls[track.id], "prove the old lazy upgrade actually started")
+            oldCollection.cancel()
+
+            val fresh = mutableListOf<LyricsDocument>()
+            val newCollection = backgroundScope.async { loader.observe(replacement).toList(fresh) }
+            advanceTimeBy(6_001)
+            runCurrent()
+            assertTrue(cancelledSourceProduced, "prove a canceled source produced a stale value while the new collection was active")
+            assertFalse(newCollection.isCompleted)
+            assertEquals(listOf("provider"), old.map { it.lines.single().text })
+            assertEquals(listOf("replacement"), fresh.map { it.lines.single().text })
+
+            advanceTimeBy(5_001)
+            runCurrent()
+            assertEquals(listOf("replacement", "new-upgrade"), fresh.map { it.lines.single().text })
+            assertEquals(listOf("provider"), old.map { it.lines.single().text })
+            assertTrue(newCollection.isCompleted)
+            assertEquals(2, calls[replacement.id])
+        } finally {
+            MeloXSettingsRuntime.automaticLyricSelectionEnabled = previousAutomatic
+        }
     }
 
     @Test fun explicitProviderSelectionDoesNotMakeCrossProviderRequests() = runTest {
