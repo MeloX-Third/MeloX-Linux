@@ -22,3 +22,7 @@ internal fun desktopSidebarRootEntries(tabs: List<AppTab>): List<DesktopRootEntr
         }
     }
 }
+
+/** Match Android's root Back destination without briefly selecting a hidden Home. */
+internal fun desktopRootBackTab(visibleTabs: List<AppTab>): AppTab =
+    if (AppTab.Home in visibleTabs) AppTab.Home else visibleTabs.firstOrNull() ?: AppTab.Settings

@@ -1,6 +1,7 @@
 package melox.ui
 
 
+import melox.ui.desktop.desktopRootBackTab
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -232,6 +233,7 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
     }
 
     val visibleTabs = visibleTabsFor(selectedSource)
+    val backTab = desktopRootBackTab(visibleTabs)
 
     // ── Android state machine (MeloXApp.kt) ──
     var tabBarMinimized by remember { mutableStateOf(false) }
@@ -456,9 +458,9 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                             playerOpen -> if (!playerBackDispatcher.dispatch()) closePlayer()
                             messagesVisible -> messagesVisible = false
                             backDispatchers.getValue(selectedTab).dispatch() -> Unit
-                            selectedTab != AppTab.Home -> {
+                            selectedTab != backTab -> {
                                 tabBarMinimized = false
-                                selectedTab = AppTab.Home
+                                selectedTab = backTab
                             }
                             else -> return@onPreviewKeyEvent false
                         }

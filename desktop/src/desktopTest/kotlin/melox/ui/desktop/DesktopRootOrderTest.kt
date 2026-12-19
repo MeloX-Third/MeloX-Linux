@@ -8,6 +8,13 @@ import melox.settings.MeloXSettingsRuntime
 import melox.ui.navigation.AppTab
 
 class DesktopRootOrderTest {
+    @Test fun backPrefersVisibleHomeAndOtherwiseUsesFirstConfiguredRoot() {
+        assertEquals(AppTab.Home, desktopRootBackTab(listOf(AppTab.Downloads, AppTab.Home, AppTab.Settings)))
+        assertEquals(AppTab.Downloads, desktopRootBackTab(listOf(AppTab.Downloads, AppTab.Library, AppTab.Settings)))
+        assertEquals(AppTab.Settings, desktopRootBackTab(listOf(AppTab.Settings)))
+        assertEquals(AppTab.Settings, desktopRootBackTab(emptyList()))
+    }
+
     @Test fun sidebarReplaysConfiguredRootOrderWithoutDuplicateQuickSearchOrLastSettings() {
         val tabs=listOf(AppTab.Search,AppTab.Downloads,AppTab.Settings,AppTab.Library,AppTab.Downloads)
         assertEquals(listOf("RootDownloads","RootSettings","Library"),desktopSidebarRootEntries(tabs).map{it.rowId})
