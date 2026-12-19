@@ -6,6 +6,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.Interaction
@@ -32,7 +34,18 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -78,12 +91,20 @@ internal class MeloXPlayerLyricsState(val track: MusicTrack) {
     var shareSnapshot by mutableStateOf<VisibleLyricShare?>(null)
         private set
 
-    fun shareVisible(lines: List<LyricLine>, selectedLine: Int) {
-        shareSnapshot = VisibleLyricShare.capture(track.id, lines, selectedLine)
+    private var returnToShareTrigger: (() -> Unit)? = null
+
+    fun shareVisible(lines: List<LyricLine>, selectedLine: Int, onReturnFocus: (() -> Unit)? = null) {
+        val snapshot = VisibleLyricShare.capture(track.id, lines, selectedLine)
+        returnToShareTrigger = onReturnFocus.takeIf { snapshot != null }
+        shareSnapshot = snapshot
     }
 
-    fun dismissShare(snapshot: VisibleLyricShare? = shareSnapshot) {
-        if (shareSnapshot === snapshot) shareSnapshot = null
+    fun dismissShare(snapshot: VisibleLyricShare? = shareSnapshot, restoreFocus: Boolean = false) {
+        if (shareSnapshot !== snapshot) return
+        val returnFocus = returnToShareTrigger
+        returnToShareTrigger = null
+        shareSnapshot = null
+        if (restoreFocus) returnFocus?.invoke()
     }
 }
 
@@ -354,7 +375,10 @@ private fun LyricsPageContent(
                         })
                     val canTap = interactive && MeloXSettingsRuntime.lyricTapSeekEnabled
                     val canShare = interactive && MeloXSettingsRuntime.lyricLongPressShareEnabled
-                    Column(Modifier.fillMaxWidth().testTag("lyric-line-$index").semantics {
+                    val rowFocus = remember { FocusRequester() }
+                    val rowScope = rememberCoroutineScope()
+                    val rowActive by rememberUpdatedState(interactive)
+                    Column(Modifier.fillMaxWidth().testTag("lyric-line-$index").focusRequester(rowFocus).semantics {
                         this[MeloXLyricTimeMsKey] = line.timeMs
                         selected = focused
                     }.onSizeChanged { if (it.height > 0) rowHeights[index] = it.height }
@@ -367,7 +391,16 @@ private fun LyricsPageContent(
                             interactionSource = remember { LyricTouchInteractionSource() },
                             indication = androidx.compose.foundation.LocalIndication.current,
                             onClick = { if (canTap) { onInterfaceInteraction(); PlaybackCommands.playerController()?.seekTo(line.timeMs) } },
-                            onLongClick = if (canShare) ({ onInterfaceInteraction(); state.shareVisible(lines, index) }) else null)
+                            onLongClick = if (canShare) ({
+                                onInterfaceInteraction()
+                                state.shareVisible(lines, index) {
+                                    rowScope.launch {
+                                        // The modal focus boundary must be disposed first.
+                                        withFrameNanos { }
+                                        if (rowActive) runCatching { rowFocus.requestFocus() }
+                                    }
+                                }
+                            }) else null)
                         .padding(horizontal = surface.horizontalInset.dp),
                         horizontalAlignment = if (flipped) Alignment.End else Alignment.Start) {
                         beforeLead.forEach {
@@ -446,7 +479,7 @@ private fun lyricEmphasis(focus: Float, dim: Float): Float {
 internal fun MeloXLyricShareHost(track: MusicTrack, sourceColor: Color, owner: MeloXPlayerLyricsState) {
     val snapshot = owner.shareSnapshot?.takeIf { it.trackId == track.id } ?: return
     key(snapshot) {
-        MeloXLyricSharePanel(track, sourceColor, snapshot) { owner.dismissShare(snapshot) }
+        MeloXLyricSharePanel(track, sourceColor, snapshot) { owner.dismissShare(snapshot, restoreFocus = true) }
     }
 }
 
@@ -457,14 +490,32 @@ private fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, snapshot
     var status by remember { mutableStateOf<String?>(null) }
     var generating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val cancelFocus = remember(snapshot) { FocusRequester() }
+    val lastFocus = remember(snapshot) { FocusRequester() }
+    var cancelFocused by remember(snapshot) { mutableStateOf(false) }
+    var lastFocused by remember(snapshot) { mutableStateOf(false) }
+    val lastEnabled = selected.isNotEmpty() && !generating
+    val focusColor = MaterialTheme.colorScheme.primary
+    // Android presents a modal Dialog. Keep this in-player desktop surface,
+    // but never allow its keyboard traversal to activate the obscured player.
+    LaunchedEffect(cancelFocus) { cancelFocus.requestFocus() }
     MeloXBackHandler(enabled = true, priority = 100, onBack = onDismiss)
     // A source Dialog has its own opaque scene. Its controls must not sample
     // the root tab's layer after lifting this panel into the player host.
     CompositionLocalProvider(LocalMeloXLayerBackdrop provides null) {
-    Column(Modifier.fillMaxSize().testTag("lyric-share").zIndex(200f).background(MaterialTheme.colorScheme.background)) {
+    Column(Modifier.fillMaxSize().testTag("lyric-share").zIndex(200f)
+        .focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+        .background(MaterialTheme.colorScheme.background)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("取消", color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("lyric-share-cancel").clickable(onClick = onDismiss).padding(8.dp))
+                modifier = Modifier.testTag("lyric-share-cancel").focusRequester(cancelFocus)
+                    .onFocusChanged { cancelFocused = it.isFocused }
+                    .onPreviewKeyEvent { event ->
+                        event.key == Key.Tab && event.type == KeyEventType.KeyDown && event.isShiftPressed &&
+                            lastEnabled && lastFocus.requestFocus()
+                    }
+                    .border(2.dp, if (cancelFocused) focusColor else Color.Transparent, RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = onDismiss).padding(8.dp))
             Text("分享歌词", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text("全选", color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.testTag("lyric-share-select-all").clickable { selected = lines.indices.toSet() }.padding(8.dp))
@@ -506,7 +557,13 @@ private fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, snapshot
                 runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
                     .onSuccess { status = "歌词文本已复制，可粘贴分享" }.onFailure { status = it.message ?: "复制失败" }
             }
-            ShareAction(if (generating) "生成中…" else "生成图片", selected.isNotEmpty() && !generating, Modifier.weight(1f).testTag("lyric-share-image")) {
+            ShareAction(if (generating) "生成中…" else "生成图片", lastEnabled, Modifier.weight(1f).testTag("lyric-share-image")
+                .focusRequester(lastFocus).onFocusChanged { lastFocused = it.isFocused }
+                .onPreviewKeyEvent { event ->
+                    event.key == Key.Tab && event.type == KeyEventType.KeyDown && !event.isShiftPressed &&
+                        cancelFocus.requestFocus()
+                }
+                .border(2.dp, if (lastFocused) focusColor else Color.Transparent, RoundedCornerShape(25.dp))) {
                 val chosen = snapshot.selectedLines(selected)
                 generating = true
                 scope.launch {
