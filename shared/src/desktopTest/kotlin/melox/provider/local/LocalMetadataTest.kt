@@ -1,6 +1,8 @@
 package melox.provider.local
 
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.attribute.FileTime
@@ -113,4 +115,15 @@ class LocalMetadataTest {
             assertTrue(file.exists())
         }
     }
+}
+
+private fun writeSyntheticWav(file: File, amplitude: Short = 0, length: Int = 200) {
+    file.parentFile?.mkdirs()
+    val pcmBytes = length * 2
+    val bytes = ByteBuffer.allocate(44 + pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+    bytes.put("RIFF".toByteArray()).putInt(36 + pcmBytes).put("WAVEfmt ".toByteArray())
+        .putInt(16).putShort(1).putShort(1).putInt(8000).putInt(16000)
+        .putShort(2).putShort(16).put("data".toByteArray()).putInt(pcmBytes)
+    repeat(length) { bytes.putShort(if (it % 2 == 0) amplitude else (-amplitude.toInt()).toShort()) }
+    file.writeBytes(bytes.array())
 }
