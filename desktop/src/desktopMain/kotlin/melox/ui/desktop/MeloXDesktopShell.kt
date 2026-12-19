@@ -430,9 +430,36 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
             val index = indices[row]
             val song = queue.songs[index]
             val entryId = queue.entryIds.getOrNull(index)
+            var dragOffset by remember(entryId) { mutableFloatStateOf(0f) }
+            var dragging by remember(entryId) { mutableStateOf(false) }
             fun playEntry() { PlaybackCommands.queue.value.entryIds.indexOf(entryId).takeIf { it >= 0 }?.let { player?.seekToIndex(it); player?.play() } }
             var menu by remember(entryId) { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().height(48.dp).padding(start = if (prominent) 14.dp else 16.dp, end = if (prominent) 21.dp else 10.dp),
+            Row(Modifier.fillMaxWidth().height(48.dp)
+                .graphicsLayer {
+                    translationY = dragOffset
+                    val scale = if (dragging) 1.025f else 1f
+                    scaleX = scale; scaleY = scale
+                }
+                .pointerInput(active, entryId, queue.index) {
+                    if (!active || index <= queue.index) return@pointerInput
+                    detectDragGestures(
+                        onDragStart = { dragging = true },
+                        onDragEnd = { dragging = false; dragOffset = 0f },
+                        onDragCancel = { dragging = false; dragOffset = 0f },
+                    ) { change, amount ->
+                        change.consume()
+                        dragOffset += amount.y
+                        val currentQueue = PlaybackCommands.queue.value
+                        val current = currentQueue.entryIds.indexOf(entryId)
+                        val rowHeight = 48.dp.toPx()
+                        if (dragOffset > rowHeight && current > currentQueue.index && current < currentQueue.songs.lastIndex) {
+                            player?.move(current, current + 1); dragOffset -= rowHeight
+                        } else if (dragOffset < -rowHeight && current > currentQueue.index + 1) {
+                            player?.move(current, current - 1); dragOffset += rowHeight
+                        }
+                    }
+                }
+                .padding(start = if (prominent) 14.dp else 16.dp, end = if (prominent) 21.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f).fillMaxHeight().testTag("desktop-queue-track:$index").clickable(enabled = active, onClick = ::playEntry),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
