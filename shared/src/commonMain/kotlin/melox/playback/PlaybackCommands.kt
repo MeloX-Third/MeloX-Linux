@@ -741,9 +741,27 @@ class MeloXDesktopPlayer internal constructor(
 
     fun play() {
         if (melox.lan.MeloXLanRuntime.forwardGuestControl("play")) return
+        // Opening a saved queue never advances it. An explicit offline Play can
+        // continue at the next usable local occurrence, in existing queue order.
+        // That candidate still uses normal playback resolution and authorization.
+        val restoredEntry = items.getOrNull(currentMediaItemIndex)?.takeIf { deferredRestore && !isOnline() }
+        val offlineTarget = if (restoredEntry != null && !isDownloaded(restoredEntry.song)) {
+            nextDownloadedIndex() ?: run {
+                val failure = IOException("离线状态下没有可播放的已下载歌曲")
+                AudioPlayer.reportFailure(failure)
+                persistSnapshot(sampleClock = false)
+                onFailure?.invoke(failure)
+                return
+            }
+        } else null
         if (!playWhenReady) actionRevision += 1
         playWhenReady = true
+        if (offlineTarget != null) selectIndex(offlineTarget, automatic = false)
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Play)
+        if (offlineTarget != null) {
+            persistSnapshot()
+            return
+        }
         if (deferredRestore) {
             prepare()
             persistSnapshot()
