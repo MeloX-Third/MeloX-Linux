@@ -64,12 +64,14 @@ private fun formatTotalDuration(ms: Long): String {
 fun PlaylistDetailScreen(
     playlist: NeteasePlaylistSummary,
     onBack: () -> Unit,
+    onProviderPlaylistChanged: () -> Unit = {},
 ) {
     if (!MeloXSettingsRuntime.desktopLayoutEnabled) {
         val mobileClient = remember { NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie() }) }
         androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize().testTag("playlist-detail")) {
             androidx.compose.animation.AnimatedVisibility(visible = true) {
-                MeloXLibraryPlaylistDetailScreen(playlist, mobileClient, onBack, this@SharedTransitionLayout, this)
+                MeloXLibraryPlaylistDetailScreen(playlist, mobileClient, onBack, this@SharedTransitionLayout, this,
+                    onProviderPlaylistChanged = onProviderPlaylistChanged)
             }
         }
         return
@@ -100,8 +102,8 @@ fun PlaylistDetailScreen(
         }
     } }
 
-    LaunchedEffect(Unit) {
-        if (NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())) {
+    LaunchedEffect(playlist.providerPlaylist?.id) {
+        if (playlist.providerPlaylist == null && NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())) {
             runCatching { melox.network.NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie() }).accountProfile().userId }
                 .onSuccess { accountUserId = it }
         }
@@ -136,6 +138,9 @@ fun PlaylistDetailScreen(
 
     if (MeloXSettingsRuntime.desktopLayoutEnabled) {
         var menuAnchor by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+        val editableLocal = localPlaylistEditTarget(playlist.providerPlaylist,
+            detail?.summary?.providerPlaylist.takeIf { !loading && error == null })
+        val localEditor = rememberLocalPlaylistEditor(playlist.providerPlaylist)
         melox.ui.desktop.MeloXDesktopCollectionDetail(
             kind = desktopString("ui.common.playlist"),
             title = shown.name,
@@ -186,9 +191,15 @@ fun PlaylistDetailScreen(
             tag = "desktop-playlist-detail",
             playlistLocation = DesktopPlaylistLocation(playlist.providerPlaylist?.id?.toString() ?: "netease:${playlist.id}",
                 songs, activeTrack?.id, clearFilter = { filter = "" }),
+            collectionActions = editableLocal?.let { target ->
+                { close -> LocalPlaylistEditMenu(localEditor, target, true, close) }
+            },
         )
+        LocalPlaylistEditDialog(localEditor, editableLocal,
+            onRenamed = { refreshRevision++; onProviderPlaylistChanged() },
+            onDeleted = { onProviderPlaylistChanged(); onBack() })
         actionSong?.let { song ->
-            val localPlaylist = shown.providerPlaylist?.takeIf { it.id.source == melox.music.model.MusicSource.Local }
+            val localPlaylist = editableLocal
             val moves = if (!loading && error == null) desktopLocalPlaylistMoves(localPlaylist, songs, song, filter) else emptyList()
             val handleLocalMove: (suspend (DesktopLocalPlaylistMove) -> Unit)? =
                 if (moves.isEmpty() || localPlaylist == null) null else { move ->

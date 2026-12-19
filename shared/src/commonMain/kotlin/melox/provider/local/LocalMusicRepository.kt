@@ -107,6 +107,16 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
         writePlaylists(playlists().filterNot { it.id == playlist.id } + playlist)
     }
 
+    /** Rename by stable local identity without moving the playlist or replacing its latest members. */
+    internal fun renamePlaylistInPlace(id: String, name: String): Boolean = transaction {
+        val all = playlists()
+        val index = all.indexOfFirst { it.id == id }
+        if (index < 0) return@transaction false
+        val current = all[index]
+        if (current.name != name) writePlaylists(all.toMutableList().apply { this[index] = current.copy(name = name) })
+        true
+    }
+
     /** Compare the visible neighbor under the same lock as the write, preserving any hidden slots. */
     internal fun moveAdjacentPlaylistTrack(id: String, key: String, expectedNeighbor: String, upward: Boolean): Boolean = transaction {
         if (key == expectedNeighbor) return@transaction false

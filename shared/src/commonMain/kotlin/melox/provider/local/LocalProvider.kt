@@ -37,7 +37,7 @@ class LocalProvider(
         MusicResourceId(source, value.id), value.name, trackCount = value.trackKeys.size)
 
     private fun requirePlaylist(value: melox.music.model.MusicPlaylistSummary): LocalPlaylist {
-        require(value.id.source == source) { "只能修改本地歌单" }
+        require(value.id == MusicResourceId(source, value.id.value)) { "只能修改本地歌单" }
         return requireNotNull(repository.playlists().firstOrNull { it.id == value.id.value }) { "本地歌单不存在" }
     }
 
@@ -63,12 +63,13 @@ class LocalProvider(
 
     override suspend fun renamePlaylist(playlist: melox.music.model.MusicPlaylistSummary, name: String) = withContext(Dispatchers.IO) {
         require(name.isNotBlank()) { "歌单名称不能为空" }
-        repository.savePlaylist(requirePlaylist(playlist).copy(name = name.trim()))
+        require(playlist.id == MusicResourceId(source, playlist.id.value)) { "只能修改本地歌单" }
+        check(repository.renamePlaylistInPlace(playlist.id.value, name.trim())) { "本地歌单不存在" }
     }
 
     override val canDeletePlaylists = true
     override suspend fun deletePlaylist(playlist: melox.music.model.MusicPlaylistSummary) = withContext(Dispatchers.IO) {
-        repository.removePlaylist(requirePlaylist(playlist).id)
+        repository.transaction { repository.removePlaylist(requirePlaylist(playlist).id) }
     }
 
     override suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: melox.music.model.MusicPlaylistSummary) = withContext(Dispatchers.IO) {
