@@ -1,7 +1,5 @@
 package melox.ui.desktop
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,8 +58,6 @@ import melox.settings.MeloXContentLayout
 import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
-import melox.ui.foundation.meloXPageEnter
-import melox.ui.foundation.meloXPageExit
 import melox.ui.navigation.MeloXBackHandler
 import melox.ui.navigation.MeloXDetailOverlay
 
@@ -115,12 +111,8 @@ internal fun DesktopSonifyLibrary(
     val back: () -> Unit = { active = null }
     MeloXBackHandler(active != null, priority = -5, onBack = back)
     val pages = rememberSaveableStateHolder()
-    AnimatedContent(
-        targetState = active, modifier = Modifier.fillMaxSize().clipToBounds().testTag("sonify-library"),
-        transitionSpec = {
-            (meloXPageEnter(fromRight = targetState != null) togetherWith meloXPageExit(toRight = targetState == null)).using(null)
-        }, label = "sonify-library-page",
-    ) { page ->
+    melox.ui.navigation.DesktopSonifyPageDeck(target = active, modifier = Modifier.fillMaxSize().testTag("sonify-library"),
+        forward = { _, next -> next != null }, label = "sonify-library-page") { page ->
         pages.SaveableStateProvider(page?.name ?: "hub") {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 if (page == null) {

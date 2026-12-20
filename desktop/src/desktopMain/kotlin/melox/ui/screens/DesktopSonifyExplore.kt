@@ -1,12 +1,5 @@
 package melox.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -36,7 +29,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import melox.library.NeteasePlaylistSummary
-import melox.settings.MeloXSettingsRuntime
 import melox.ui.desktop.desktopString
 import melox.ui.navigation.MeloXBackHandler
 
@@ -73,12 +65,8 @@ internal fun DesktopSonifyExplore(
         }
     }
     MeloXBackHandler(current != null, priority = 1) { selected = null }
-    AnimatedContent(targetState = current, modifier = Modifier.fillMaxSize().testTag("sonify-explore"),
-        transitionSpec = {
-            if (MeloXSettingsRuntime.reduceMotion) EnterTransition.None togetherWith ExitTransition.None
-            else if (targetState != null) slideInHorizontally(tween(220)) { it } togetherWith slideOutHorizontally(tween(220)) { -it / 3 }
-            else slideInHorizontally(tween(220)) { -it / 3 } togetherWith slideOutHorizontally(tween(220)) { it }
-        }, label = "sonify-discovery-category") { page ->
+    melox.ui.navigation.DesktopSonifyPageDeck(target = current, modifier = Modifier.fillMaxSize().testTag("sonify-explore"),
+        forward = { _, next -> next != null }, label = "sonify-discovery-category") { page ->
         if (page == null) {
             LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), state=feedScroll,
                 verticalArrangement = Arrangement.spacedBy(22.dp), contentPadding = PaddingValues(bottom=100.dp)) {
