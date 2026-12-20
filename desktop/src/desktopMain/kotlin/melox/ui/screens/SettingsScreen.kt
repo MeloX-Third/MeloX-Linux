@@ -582,11 +582,7 @@ private fun GeneralSettings() {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("application-language-turkish-partial"),
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        SettingsExternalToggleRow(melox.ui.desktop.desktopPlatformString("layout_title"),
-            MeloXSettingsRuntime.desktopLayoutEnabled, "setting-general_desktop_layout",
-            subtitle = melox.ui.desktop.desktopPlatformString("layout_hint")) {
-            MeloXSettingsPreferences.setBoolean("general_desktop_layout", it)
-        }
+        melox.ui.desktop.DesktopShellLayoutControl()
         SettingsExternalToggleRow(melox.ui.desktop.desktopPlatformString("tray_title"),
             MeloXSettingsRuntime.closeToTrayEnabled, "setting-windows_close_to_tray",
             subtitle = melox.ui.desktop.desktopPlatformString("tray_hint")) {

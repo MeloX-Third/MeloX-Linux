@@ -60,7 +60,7 @@ object MeloXSettingsPreferences {
             "player_frosted_glass" -> MeloXSettingsRuntime.frostedGlassEnabled = value
             "player_keep_screen_on" -> MeloXSettingsRuntime.keepScreenOn = value
             "lyrics_translation" -> MeloXSettingsRuntime.showLyricTranslation = value
-            "general_desktop_layout" -> MeloXSettingsRuntime.desktopLayoutEnabled = value
+            DesktopShellLayoutPreference.LEGACY_KEY -> DesktopShellLayoutPreference.legacyPreferenceEdited(value)
             "windows_close_to_tray" -> MeloXSettingsRuntime.closeToTrayEnabled = value
             "windows_immersive_caption" -> MeloXSettingsRuntime.immersiveCaptionEnabled = value
             "general_split_screen" -> MeloXSettingsRuntime.splitScreenEnabled = value

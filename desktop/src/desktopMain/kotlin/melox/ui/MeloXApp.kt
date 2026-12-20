@@ -675,7 +675,12 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
         // welcome, appearance and account pages replace only the Connect stage.
         CompositionLocalProvider(melox.ui.desktop.LocalDesktopPageAppearanceChoiceAllowed provides pageAppearanceAllowed) {
         Box(Modifier.fillMaxSize().padding(top = melox.ui.desktop.LocalMeloXCaptionInset.current)) {
-        if (MeloXSettingsRuntime.desktopLayoutEnabled && onboarding.stage == melox.legal.MeloXOnboardingStage.Connect) {
+        // Follow the real window during legal and ordinary pages. Do not replace
+        // an already-entered Configure/account sequence as the window is resized.
+        val wideConnect = if (onboarding.stage == melox.legal.MeloXOnboardingStage.Connect) {
+            remember { MeloXSettingsRuntime.desktopLayoutEnabled }
+        } else false
+        if (wideConnect) {
             melox.ui.desktop.MeloXDesktopOnboarding { login ->
                 onboarding.finishConnection()
                 if (login) { selectedTab = AppTab.Settings; onboardingLoginPending = true }
