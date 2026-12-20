@@ -172,7 +172,9 @@ internal fun LyricsPage(
     val owner = LocalMeloXPlayerLyrics.current?.takeIf { it.track.id == track.id } ?: rememberMeloXPlayerLyrics(track)
     CompositionLocalProvider(LocalMeloXPlayerLyrics provides owner) {
         VisibleSharedLyrics(track, owner, interactive, modifier) { inner ->
-            LyricsPageContent(track, sourceColor, interactive, interfaceHidden, onInterfaceInteraction, onInterfaceVisibilityChange, inner)
+            DesktopLocalAutoSyncLyrics(track, owner.document, interactive, inner) { surface ->
+                LyricsPageContent(track, sourceColor, interactive, interfaceHidden, onInterfaceInteraction, onInterfaceVisibilityChange, surface)
+            }
         }
     }
 }

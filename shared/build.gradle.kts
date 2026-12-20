@@ -29,6 +29,8 @@ kotlin {
                 implementation(libs.compose.material3)
                 implementation(libs.okhttp)
                 implementation("net.java.dev.jna:jna-platform:5.17.0")
+                // English lyric alignment; models are separately chosen local files, never packaged.
+                implementation("com.microsoft.onnxruntime:onnxruntime:1.31.0")
                 implementation("org.xerial:sqlite-jdbc:3.53.4.0")
                 // Recognition runs the pinned JS/WASM only when requested; no external Node install.
                 implementation("com.caoccao.javet:javet:6.0.2")

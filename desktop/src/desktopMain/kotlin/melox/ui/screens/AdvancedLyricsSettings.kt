@@ -20,6 +20,7 @@ import kotlin.math.roundToInt
 internal fun AdvancedLyricsSettings() {
     val r = MeloXSettingsRuntime
     Column(Modifier.testTag("advanced-lyrics-settings")) {
+        DesktopLocalAutoSyncSettings()
         LyricsGroup(topSpacing = false) {
             SharedLyricReadSetting()
             Box(Modifier.testTag("lyrics_style")) {
