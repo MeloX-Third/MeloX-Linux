@@ -27,6 +27,13 @@ class DesktopSponsorRowsTest {
         assertEquals(aboutSponsorRows(melox.settings.MeloXAppLanguage.locale), method.invoke(null))
     }
 
+    @Test fun previouslyCompiledKotlinCallerResolvesDefaultArgumentBridge() {
+        val api = Class.forName("melox.ui.screens.AboutSponsorsKt")
+        val bridge = api.getDeclaredMethod("aboutSponsorRows\$default", Locale::class.java, Integer.TYPE, Any::class.java)
+        assertEquals(aboutSponsorRows(), bridge.invoke(null, null, 1, null))
+        assertEquals(aboutSponsorRows(Locale.JAPAN), bridge.invoke(null, Locale.JAPAN, 0, null))
+    }
+
     @Test fun platformIdentityComesFromArtifactNotRunningJVM() {
         val platform = MeloXBuildConfig.DESKTOP_PLATFORM
         assertTrue(desktopPlatformString("about_developer").contains(platform.projectName))
