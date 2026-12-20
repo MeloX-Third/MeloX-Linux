@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import melox.MeloXBuildConfig
 import melox.ui.legal.pinnedString
 import melox.ui.screens.presentation
+import melox.ui.screens.aboutSponsorRows
+import melox.ui.screens.aboutSponsorString
 import melox.update.DesktopReleaseChecker
 import melox.update.DesktopReleaseRelation
 
@@ -35,6 +37,7 @@ internal fun MeloXDesktopAbout() {
     var checking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, String>?>(null) }
     var releaseUrl by remember { mutableStateOf<String?>(null) }
+    var showSponsors by remember { mutableStateOf(false) }
     fun browse(url: String) {
         runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
             .onFailure { message = "ui.about.update_check_failed.title" to (it.message ?: desktopString("ui.error.unknown")) }
@@ -50,6 +53,8 @@ internal fun MeloXDesktopAbout() {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { showBuildNotes = true }, modifier = Modifier.testTag("desktop-about-build-notes"),
                     contentPadding = PaddingValues(0.dp)) { Text(pinnedString("desktop_build_notes_title"), fontSize = 12.sp) }
+                TextButton(onClick = { showSponsors = true }, modifier = Modifier.testTag("desktop-about-sponsors"),
+                contentPadding = PaddingValues(0.dp)) { Text(aboutSponsorString("sponsors_title"), fontSize = 12.sp) }
             }
             Spacer(Modifier.weight(1f))
             Text(String.format(desktopPlatformString("about_copyright"), java.time.Year.now().value), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -81,6 +86,9 @@ internal fun MeloXDesktopAbout() {
     message?.let { (title, text) -> DesktopMessageDialog(title, text, { message = null; releaseUrl = null },
         confirmKey = if (releaseUrl == null) "ui.common.ok" else "ui.about.open_release_page",
         onConfirm = releaseUrl?.let { url -> { message = null; releaseUrl = null; browse(url) } }) }
+    if (showSponsors) DesktopTextDialog(aboutSponsorString("sponsors_title"),
+        aboutSponsorRows().joinToString("\n") { (name, amount) -> "$name  ·  $amount" } + "\n\n" + aboutSponsorString("sponsors_note"),
+        onDismiss = { showSponsors = false })
 }
 
 /** Project-reference links are real upstream documents, not shortened invented license text. */

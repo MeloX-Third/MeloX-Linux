@@ -1,0 +1,30 @@
+package melox.ui.screens
+
+import java.util.Locale
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import melox.MeloXBuildConfig
+import melox.ui.desktop.desktopPlatformString
+
+class DesktopSponsorRowsTest {
+    @Test fun currentCreditsReachBothEndsInSourceOrder() {
+        for (tag in listOf("en-US", "zh-CN", "zh-TW", "ja-JP", "tr")) {
+            val rows = aboutSponsorRows(Locale.forLanguageTag(tag))
+            assertEquals(7, rows.size)
+            assertEquals(rows.size, rows.distinct().size)
+            assertTrue(rows.first().first.contains("26d40"))
+            assertEquals("清风与黑糖C" to "CNY 18", rows.last())
+            assertTrue(rows.all { it.first.isNotBlank() && it.second.isNotBlank() })
+        }
+        assertEquals(aboutSponsorRows(Locale.US), aboutSponsorRows(Locale.forLanguageTag("tr")))
+        assertEquals("人民幣 12.24", aboutSponsorRows(Locale.TAIWAN)[5].second)
+        assertEquals("12.24 元", aboutSponsorRows(Locale.JAPAN)[5].second)
+    }
+
+    @Test fun platformIdentityComesFromArtifactNotRunningJVM() {
+        val platform = MeloXBuildConfig.DESKTOP_PLATFORM
+        assertTrue(desktopPlatformString("about_developer").contains(platform.projectName))
+        assertTrue(desktopPlatformString("unavailable").contains(platform.name))
+    }
+}

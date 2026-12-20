@@ -87,6 +87,8 @@ internal fun PinnedAboutSettings() {
             Text(pinnedString("settings_about_upstream"), Modifier.padding(top = 5.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
         }
     }
+    Spacer(Modifier.height(10.dp))
+    SettingsGlassGroup { AboutSponsorsContent() }
     Spacer(Modifier.height(14.dp))
     var showBuildNotes by remember { mutableStateOf(false) }
     SettingsActionButton(pinnedString("desktop_build_notes_title"), Modifier.testTag("about-open-build-notes")) {
