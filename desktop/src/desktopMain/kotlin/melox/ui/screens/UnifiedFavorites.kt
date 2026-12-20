@@ -45,7 +45,7 @@ internal fun UnifiedFavoritesSettings() {
             else { selected = emptySet(); notice = null; setup = true }
         } catch (failure: Exception) { notice = failure.message }
     }
-    if (enabled) Text("已启用 · ${runCatching { MeloXUnifiedFavorites.tracks().size }.getOrNull()?.let { "$it 首" } ?: "读取失败"}",
+    if (enabled) Text("已启用 · ${runCatching { MeloXUnifiedFavorites.count() }.getOrNull()?.let { "$it 首" } ?: "读取失败"}",
         Modifier.padding(12.dp).testTag("unified-favorites-status"), color = MaterialTheme.colorScheme.onSurfaceVariant)
     notice?.let { Text(it, Modifier.padding(12.dp).testTag("unified-favorites-notice")) }
     if (setup) AlertDialog(
@@ -89,7 +89,7 @@ internal fun UnifiedFavoritesLibraryHost(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (enabled) {
-                val count = remember(revision) { runCatching { MeloXUnifiedFavorites.tracks().size }.getOrNull() }
+                val count = remember(revision) { runCatching { MeloXUnifiedFavorites.count() }.getOrNull() }
                 Row(Modifier.fillMaxWidth().testTag("unified-favorites-library")
                     .clickable { open = true }.padding(horizontal = if (MeloXSettingsRuntime.desktopLayoutEnabled) 34.dp else 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -113,7 +113,22 @@ internal fun UnifiedFavoritesLibraryHost(content: @Composable () -> Unit) {
 @Composable
 internal fun UnifiedFavoritesDetail(onBack: () -> Unit) {
     val revision by MeloXUnifiedFavorites.revision.collectAsState()
-    val tracks = remember(revision) { runCatching { MeloXUnifiedFavorites.tracks() } }
+    // The live index may contain thousands of user files. Resolve it off the UI thread;
+    // a newer revision cancels the previous load and is the only one allowed to supply the page.
+    var loaded by remember(revision) { mutableStateOf<Result<List<MusicTrack>>?>(null) }
+    LaunchedEffect(revision) {
+        loaded = withContext(Dispatchers.IO) {
+            try { Result.success(MeloXUnifiedFavorites.tracks()) }
+            catch (failure: Exception) { if (failure is CancellationException) throw failure; Result.failure(failure) }
+        }
+    }
+    val tracks = loaded
+    if (tracks == null) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(24.dp).testTag("unified-favorites-loading"))
+        }
+        return
+    }
     val desktop = MeloXSettingsRuntime.desktopLayoutEnabled
     var menu by remember { mutableStateOf<MusicTrack?>(null) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }

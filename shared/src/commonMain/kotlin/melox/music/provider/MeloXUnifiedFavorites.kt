@@ -41,6 +41,7 @@ open class UnifiedLocalFavoritesStore(private val prefs: MeloXPreferences, priva
             availability=if(r==null) TrackAvailability.Unavailable else TrackAvailability.Playable,
             providerMetadata=r?.let { ProviderTrackMetadata.Local(it.contentUri,it.fileKey) } ?: ProviderTrackMetadata.Empty)
     }
+    fun count():Int = synchronized(lock) { rows(state()).size }
     fun tracks():List<MusicTrack> { val local=indexed().associateBy { it.fileKey }; return synchronized(lock) { rows(state()).map { toTrack(it,local[it.getString("id")]) } } }
     fun contains(track:MusicTrack)=synchronized(lock) { track.id.source==MusicSource.Local && rows(state()).any { it.getString("id")==track.id.value } }
     private fun update(s:JSONObject, list:List<JSONObject>){save(s.put("rows",JSONArray(list)))}

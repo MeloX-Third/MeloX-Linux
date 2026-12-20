@@ -123,7 +123,8 @@ internal fun MeloXDesktopSongMenu(
         withContext(Dispatchers.IO) { id in NeteaseLibraryClient(cookie).likedSongIdsBlocking(user) }
     } else requireNotNull(favoriteReader).isFavorite(requireNotNull(track))
 
-    LaunchedEffect(song) {
+    LaunchedEffect(song, localRevision) {
+        liked = null
         if (appLocal || id != null && loggedIn || favoriteReader != null) {
             try { liked = readFavorite() }
             catch (cancelled: CancellationException) { throw cancelled }
