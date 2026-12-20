@@ -22,6 +22,11 @@ class DesktopSponsorRowsTest {
         assertEquals("12.24 元", aboutSponsorRows(Locale.JAPAN)[5].second)
     }
 
+    @Test fun precompiledDesktopAboutStillResolvesTheNoArgumentEntry() {
+        val method = Class.forName("melox.ui.screens.AboutSponsorsKt").getDeclaredMethod("aboutSponsorRows")
+        assertEquals(aboutSponsorRows(melox.settings.MeloXAppLanguage.locale), method.invoke(null))
+    }
+
     @Test fun platformIdentityComesFromArtifactNotRunningJVM() {
         val platform = MeloXBuildConfig.DESKTOP_PLATFORM
         assertTrue(desktopPlatformString("about_developer").contains(platform.projectName))

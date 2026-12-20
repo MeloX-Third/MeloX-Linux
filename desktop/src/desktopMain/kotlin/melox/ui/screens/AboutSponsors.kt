@@ -36,7 +36,10 @@ private object AboutSponsorStrings {
 
 internal fun aboutSponsorString(key: String) = AboutSponsorStrings.get(key, MeloXAppLanguage.locale)
 
-internal fun aboutSponsorRows(locale: Locale = MeloXAppLanguage.locale): List<Pair<String, String>> = listOf(
+// Preserve the zero-argument JVM entry used by the desktop About tool in incremental builds.
+internal fun aboutSponsorRows(): List<Pair<String, String>> = aboutSponsorRows(MeloXAppLanguage.locale)
+
+internal fun aboutSponsorRows(locale: Locale): List<Pair<String, String>> = listOf(
     "26d40" to "50", "aec4c" to "6", "bai" to "5", "zhongmo" to "8_88", "361ef" to "20", "f8b67" to "12_24", "qingfeng" to "18",
 ).map { (name, amount) -> AboutSponsorStrings.get("sponsor_$name", locale) to AboutSponsorStrings.get("sponsor_amount_$amount", locale) }
 
