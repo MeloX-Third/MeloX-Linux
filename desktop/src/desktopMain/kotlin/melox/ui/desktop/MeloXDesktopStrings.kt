@@ -6,6 +6,25 @@ import java.util.Properties
 private object DesktopStrings {
     val english = load("en")
     val chinese = load("zh-Hans")
+    // Only translated keys that exist in the selected desktop overlay take precedence.
+    // Never substitute the Simplified Chinese reference bundle for a Traditional Chinese locale.
+    private val extra = listOf("zh-Hant", "ja", "tr").associateWith { tag ->
+        lazy {
+            Properties().apply {
+                DesktopStrings::class.java.classLoader.getResourceAsStream("desktop-overlay/desktop-port-$tag.properties")
+                    ?.reader(Charsets.UTF_8)?.use(::load)
+            }
+        }
+    }
+    fun localized(locale: java.util.Locale, key: String): String? {
+        val tag = when {
+            locale.language == "zh" && (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) -> "zh-Hant"
+            locale.language == "ja" -> "ja"
+            locale.language == "tr" -> "tr"
+            else -> return null
+        }
+        return extra.getValue(tag).value.getProperty(key)
+    }
     private fun load(locale: String) = Properties().apply {
         checkNotNull(DesktopStrings::class.java.classLoader.getResourceAsStream("parity/desktop-reference-$locale.properties"))
             .reader(Charsets.UTF_8).use(::load)
@@ -26,7 +45,7 @@ internal fun desktopString(key: String): String {
     if (pinnedKey != null) return melox.ui.legal.pinnedString(pinnedKey)
     val locale = melox.settings.MeloXAppLanguage.locale
     val simplified = locale.language == "zh" && locale.script != "Hant" && locale.country !in setOf("TW", "HK", "MO")
-    return checkNotNull((if (simplified) DesktopStrings.chinese.getProperty(key) else null)
+    return checkNotNull(DesktopStrings.localized(locale, key) ?: (if (simplified) DesktopStrings.chinese.getProperty(key) else null)
         ?: DesktopStrings.english.getProperty(key)) { key }
 }
 
