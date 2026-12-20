@@ -7,6 +7,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# Fail before Gradle or any packaging download when the checkout still has Git LFS pointers.
+python3 "$ROOT/tools/verify_linux_decoder.py" --root "$ROOT"
+if [[ "${1:-}" == "--check-decoder" ]]; then exit 0; fi
+
 ./gradlew :desktop:packageAppImage --no-daemon
 
 APP="$ROOT/desktop/build/compose/binaries/main/app/MeloX"
@@ -26,6 +30,8 @@ APPDIR="$ROOT/packaging/AppDir"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr"
 cp -a "$APP" "$APPDIR/usr/MeloX"
+# Check the staged image, not another checkout or loose copy of the resource.
+python3 "$ROOT/tools/verify_linux_decoder.py" --root "$ROOT" --artifact "$APPDIR/usr/MeloX"
 cp "$ROOT/packaging/AppRun" "$APPDIR/AppRun"
 cp "$ROOT/packaging/melox.desktop" "$APPDIR/melox.desktop"
 ICON="${MELOX_ICON:-/home/lladlam/项目/MeloX-Android/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png}"

@@ -78,6 +78,8 @@ git lfs pull
 ./gradlew :desktop:run
 ```
 
+构建前先用 `git lfs pull --include="desktop/src/main/resources/decoder/ffmpeg"` 还原仓库锁定的 Linux 解码器，再运行 `./packaging/build-appimage.sh --check-decoder`。仅有 Git LFS 指针时不能播放；打包会同时检查源码和应用镜像中的实际字节。
+
 构建 AppImage：
 
 ```bash
