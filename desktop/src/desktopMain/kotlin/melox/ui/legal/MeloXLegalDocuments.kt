@@ -157,6 +157,28 @@ private fun LegalLink(text: String, tint: Color, tag: String, onClick: () -> Uni
 
 @Composable
 internal fun MeloXFirstLaunchLegalConsent(onAgree: () -> Unit, onDecline: () -> Unit, onOpenProject: () -> Unit) {
+    var viewingCredits by remember { mutableStateOf(false) }
+    if (viewingCredits) {
+        Dialog(onDismissRequest = { viewingCredits = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize().testTag("onboarding-credit-browser"),
+                color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(melox.ui.desktop.desktopString("ui.legal.projects_licenses.title"),
+                            Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        androidx.compose.material3.TextButton(onClick = { viewingCredits = false },
+                            modifier = Modifier.testTag("onboarding-licenses-close")) {
+                            Text(melox.ui.desktop.desktopString("ui.common.close"))
+                        }
+                    }
+                    melox.ui.desktop.MeloXDesktopProjectLicenses()
+                }
+            }
+        }
+        return
+    }
     MeloXGlassDialog(true, onDismiss = {}, modifier = Modifier.testTag("onboarding-legal")) {
         Text(pinnedString("legal_welcome"), style = MaterialTheme.typography.titleLarge)
         Text(pinnedString("legal_welcome_body"), Modifier.padding(top = 9.dp),
@@ -164,9 +186,17 @@ internal fun MeloXFirstLaunchLegalConsent(onAgree: () -> Unit, onDecline: () -> 
         MeloXLegalLinks(Modifier.padding(top = 10.dp))
         Text(pinnedString("legal_agree_note"), Modifier.padding(top = 8.dp),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .54f), fontSize = 12.sp, lineHeight = 17.sp)
-        Text(pinnedString("legal_project"), Modifier.align(Alignment.CenterHorizontally).clip(MaterialTheme.shapes.small)
-            .testTag("onboarding-project").clickable(role = Role.Button, onClick = onOpenProject).padding(horizontal = 8.dp, vertical = 8.dp),
-            color = MeloXSystemColors.Blue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        // Both are optional. Browsing notices never completes onboarding or grants cloud consent.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            androidx.compose.material3.TextButton(onClick = onOpenProject,
+                modifier = Modifier.weight(1f).testTag("onboarding-project")) {
+                Text(pinnedString("legal_project"), textAlign = TextAlign.Center)
+            }
+            androidx.compose.material3.TextButton(onClick = { viewingCredits = true },
+                modifier = Modifier.weight(1f).testTag("onboarding-licenses")) {
+                Text(melox.ui.desktop.desktopString("ui.legal.projects_licenses.title"), textAlign = TextAlign.Center)
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MeloXGlassButton(onDecline, Modifier.weight(1f).testTag("onboarding-decline"), style = MeloXGlassButtonStyle.Plain) { Text(pinnedString("legal_decline_exit")) }
             MeloXGlassButton(onAgree, Modifier.weight(1f).testTag("onboarding-agree"), style = MeloXGlassButtonStyle.BorderedProminent) { Text(pinnedString("legal_agree_continue")) }
