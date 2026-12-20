@@ -108,6 +108,19 @@ object PlaybackCommands {
         MeloXPlaybackEvents.publish(player, MeloXPlaybackEvents.Kind.Queue)
     }
 
+    /** Explicit queue-row activation, not the generic resume/seek-to-index action. */
+    fun activateQueueEntry(entryId: String) {
+        val player = playerController() ?: return
+        val index = player.entries().indexOfFirst { it.entryId == entryId }
+        if (index < 0) return
+        if (index == player.currentMediaItemIndex && !melox.lan.MeloXLanRuntime.isGuest) {
+            player.seekTo(0L)
+        } else {
+            player.seekToIndex(index)
+        }
+        player.play()
+    }
+
     fun currentSongId(): Long? = (activeController as? MeloXDesktopPlayer)?.currentMediaItem?.toLongOrNull()
 
     fun playQueue(
@@ -116,8 +129,27 @@ object PlaybackCommands {
         startPositionMs: Long = 0L,
         heartMode: Boolean = false,
         onFailure: ((Throwable) -> Unit)? = null,
+    ) = playDesktopQueue(songs, selectedSongId, startPositionMs, heartMode, null, onFailure)
+
+    fun playQueue(
+        songs: List<SearchSong>,
+        selectedSongId: Long,
+        startPositionMs: Long = 0L,
+        heartMode: Boolean = false,
+        selectedQueueIndex: Int,
+        onFailure: ((Throwable) -> Unit)? = null,
+    ) = playDesktopQueue(songs, selectedSongId, startPositionMs, heartMode, selectedQueueIndex, onFailure)
+
+    private fun playDesktopQueue(
+        songs: List<SearchSong>,
+        selectedSongId: Long,
+        startPositionMs: Long,
+        heartMode: Boolean,
+        selectedQueueIndex: Int?,
+        onFailure: ((Throwable) -> Unit)?,
     ) {
-        val selectedProviderTrack = songs.firstOrNull { it.id == selectedSongId }?.providerTrack
+        val sourceStartIndex = resolveDesktopQueueIndex(songs, selectedQueueIndex) { it.id == selectedSongId }
+        val selectedProviderTrack = songs.getOrNull(sourceStartIndex)?.providerTrack
         if (selectedProviderTrack != null) {
             val providerTracks = songs.mapNotNull(SearchSong::providerTrack)
             if (providerTracks.isEmpty()) return
@@ -125,6 +157,7 @@ object PlaybackCommands {
                 tracks = providerTracks,
                 selectedTrackId = selectedProviderTrack.id,
                 startPositionMs = startPositionMs,
+                selectedQueueIndex = songs.take(sourceStartIndex).count { it.providerTrack != null },
                 onFailure = onFailure,
             )
             return
@@ -136,8 +169,6 @@ object PlaybackCommands {
         CrossProviderPlaybackRuntime.clear()
         val downloads = MeloXDownloadStore.instance()
         val offline = !MeloXNetworkAvailability.isOnline()
-        val sourceStartIndex = songs.indexOfFirst { it.id == selectedSongId }
-            .takeIf { it >= 0 } ?: 0
         val playable = songs.mapIndexed { index, song -> index to song }
             .let { indexed ->
                 if (offline) indexed.filter { (_, song) -> downloads.contains(song.id) }
@@ -151,7 +182,7 @@ object PlaybackCommands {
             ?: playable.firstOrNull { it.first > sourceStartIndex }
             ?: playable.first()
         val queue = playable.map { (_, song) -> song }
-        val startIndex = queue.indexOfFirst { it.id == selectedPair.second.id }.coerceAtLeast(0)
+        val startIndex = playable.indexOfFirst { it.first == selectedPair.first }.coerceAtLeast(0)
         val origins = List(queue.size) { QUEUE_ORIGIN_BASE }
         val originalIndexes = playable.map { it.first }
 
@@ -280,6 +311,11 @@ internal data class DesktopPlaybackStart(
     val onEnded: () -> Unit,
     val onFailure: (AudioPlaybackFailure) -> Unit,
 )
+
+/** An explicit list position selects an occurrence only if it still matches the requested resource. */
+internal fun <T> resolveDesktopQueueIndex(items: List<T>, preferred: Int?, matches: (T) -> Boolean): Int =
+    preferred?.takeIf { it in items.indices && matches(items[it]) }
+        ?: items.indexOfFirst(matches).coerceAtLeast(0)
 
 private fun isDesktopSongDownloaded(song: SearchSong): Boolean {
     val id = song.providerTrack?.id

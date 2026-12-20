@@ -133,7 +133,10 @@ fun PlaylistDetailScreen(
 
     val shown = detail?.summary ?: playlist
     val songs = detail?.songs.orEmpty()
-    val filtered = songs.filter { filter.isBlank() || it.name.contains(filter, true) || it.artists.contains(filter, true) || it.album.contains(filter, true) }
+    val filteredIndexes = songs.indices.filter { index -> songs[index].let {
+        filter.isBlank() || it.name.contains(filter, true) || it.artists.contains(filter, true) || it.album.contains(filter, true)
+    } }
+    val filtered = filteredIndexes.map(songs::get)
     val totalDurationMs = songs.sumOf { it.durationMs }
 
     if (MeloXSettingsRuntime.desktopLayoutEnabled) {
@@ -141,6 +144,11 @@ fun PlaylistDetailScreen(
         val editableLocal = localPlaylistEditTarget(playlist.providerPlaylist,
             detail?.summary?.providerPlaylist.takeIf { !loading && error == null })
         val localEditor = rememberLocalPlaylistEditor(playlist.providerPlaylist)
+        androidx.compose.runtime.CompositionLocalProvider(
+            melox.ui.desktop.LocalDesktopCollectionIndexedSong provides { song: SearchSong, index: Int ->
+                PlaybackCommands.playQueue(songs, song.id, selectedQueueIndex = filteredIndexes[index])
+            },
+        ) {
         melox.ui.desktop.MeloXDesktopCollectionDetail(
             kind = desktopString("ui.common.playlist"),
             title = shown.name,
@@ -195,6 +203,7 @@ fun PlaylistDetailScreen(
                 { close -> LocalPlaylistEditMenu(localEditor, target, true, close) }
             },
         )
+        }
         LocalPlaylistEditDialog(localEditor, editableLocal,
             onRenamed = { refreshRevision++; onProviderPlaylistChanged() },
             onDeleted = { onProviderPlaylistChanged(); onBack() })
@@ -394,12 +403,12 @@ fun PlaylistDetailScreen(
                         fontSize = 14.sp,
                     )
                 }
-                else -> itemsIndexed(filtered, key = { _, song -> song.providerTrack?.id?.toString() ?: song.id.toString() }) { index, song ->
+                else -> itemsIndexed(filtered, key = { index, song -> "${song.providerTrack?.id ?: song.id}:${filteredIndexes[index]}" }) { index, song ->
                     SongRow(
                         index = index + 1,
                         song = song,
                         isPlaying = playingId == song.id,
-                        onClick = { PlaybackCommands.playQueue(songs, song.id) },
+                        onClick = { PlaybackCommands.playQueue(songs, song.id, selectedQueueIndex = filteredIndexes[index]) },
                         onMore = { actionSong = song },
                     )
                 }

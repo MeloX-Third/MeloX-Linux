@@ -65,6 +65,10 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import melox.ui.navigation.MeloXPointerMode
 
 /** DesktopRouteView / DesktopTrackRow at a41ea0e. Native toolbar is a fixed Windows adapter. */
+// Scoped to the one playlist caller; other collection entry points keep their existing callback.
+internal val LocalDesktopCollectionIndexedSong =
+    androidx.compose.runtime.compositionLocalOf<((SearchSong, Int) -> Unit)?> { null }
+
 @Composable
 internal fun MeloXDesktopCollectionDetail(
     kind: String,
@@ -101,6 +105,7 @@ internal fun MeloXDesktopCollectionDetail(
     collectionActions: (@Composable androidx.compose.foundation.layout.ColumnScope.(() -> Unit) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val onIndexedSong = LocalDesktopCollectionIndexedSong.current
     var searchOpen by remember(tag) { mutableStateOf(false) }
     var downloadMenu by remember(tag) { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -254,7 +259,9 @@ internal fun MeloXDesktopCollectionDetail(
                             DesktopCollectionTrackRow(if (groupsByDisc) song.trackNumber ?: (offset + index + 1) else offset + index + 1,
                                 song, if (locator == null) playingId == song.id else
                                     locator.currentTrack != null && song.playlistTrackIdentity() == locator.currentTrack,
-                                isPlaying, showsAlbumColumn, { onSong(song) }, onMore?.let { action -> { anchor -> onMenuAnchor(anchor); action(song) } })
+                                isPlaying, showsAlbumColumn,
+                                { if (onIndexedSong != null) onIndexedSong(song, offset + index) else onSong(song) },
+                                onMore?.let { action -> { anchor -> onMenuAnchor(anchor); action(song) } })
                             Spacer(Modifier.height(1.dp))
                         }
                         indexOffset += group.size

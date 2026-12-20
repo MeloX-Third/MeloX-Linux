@@ -459,7 +459,7 @@ internal fun MeloXLibraryPlaylistDetailScreen(
                     }
                     else -> itemsIndexed(
                         items = filteredSongs,
-                        key = { _, song -> song.id },
+                        key = { index, song -> "${song.providerTrack?.id ?: song.id}:$index" },
                      ) { index, song ->
                         Column {
                         MeloXPlaylistTrackRow(
@@ -470,6 +470,7 @@ internal fun MeloXLibraryPlaylistDetailScreen(
                                 PlaybackCommands.playQueue(
                                     songs = filteredSongs,
                                     selectedSongId = song.id,
+                                    selectedQueueIndex = index,
                                     onFailure = { errorMessage = it.message ?: "播放失败" },
                                 )
                             },

@@ -379,7 +379,8 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
     val color = if (prominent) Color.White else MaterialTheme.colorScheme.onSurface
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(queue.entryIds.getOrNull(queue.index)) {
-        list.scrollToItem(if (queue.index >= 0) queue.index + 2 else 0)
+        // The History header is item zero. Keep the current track, not the Upcoming header, in view.
+        list.scrollToItem(if (queue.index >= 0) queue.index + 1 else 0)
     }
     CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides androidx.compose.ui.text.TextStyle(
         fontFamily = melox.ui.theme.MeloXDesktopTextFontFamily, color = color)) {
@@ -435,7 +436,7 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
             val entryId = queue.entryIds.getOrNull(index)
             var dragOffset by remember(entryId) { mutableFloatStateOf(0f) }
             var dragging by remember(entryId) { mutableStateOf(false) }
-            fun playEntry() { PlaybackCommands.queue.value.entryIds.indexOf(entryId).takeIf { it >= 0 }?.let { player?.seekToIndex(it); player?.play() } }
+            fun playEntry() { entryId?.let(PlaybackCommands::activateQueueEntry) }
             var menu by remember(entryId) { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().height(48.dp)
                 .graphicsLayer {

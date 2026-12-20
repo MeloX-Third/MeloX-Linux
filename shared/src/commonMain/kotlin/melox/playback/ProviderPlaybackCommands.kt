@@ -18,13 +18,29 @@ object ProviderPlaybackCommands {
         selectedTrackId: MusicResourceId,
         startPositionMs: Long = 0L,
         onFailure: ((Throwable) -> Unit)? = null,
+    ) = playDesktopQueue(tracks, selectedTrackId, startPositionMs, null, onFailure)
+
+    fun playQueue(
+        tracks: List<MusicTrack>,
+        selectedTrackId: MusicResourceId,
+        startPositionMs: Long = 0L,
+        selectedQueueIndex: Int,
+        onFailure: ((Throwable) -> Unit)? = null,
+    ) = playDesktopQueue(tracks, selectedTrackId, startPositionMs, selectedQueueIndex, onFailure)
+
+    private fun playDesktopQueue(
+        tracks: List<MusicTrack>,
+        selectedTrackId: MusicResourceId,
+        startPositionMs: Long,
+        selectedQueueIndex: Int?,
+        onFailure: ((Throwable) -> Unit)?,
     ) {
         if (tracks.isEmpty()) return
         ProviderPlaybackRuntime.initialize()
         val neteaseQuality = MusicQualityPreferences.read()
         MusicQualityRuntime.selected = neteaseQuality
         val qualityTier = neteaseQuality.toCommonTier()
-        val startIndex = tracks.indexOfFirst { it.id == selectedTrackId }.coerceAtLeast(0)
+        val startIndex = resolveDesktopQueueIndex(tracks, selectedQueueIndex) { it.id == selectedTrackId }
         val items = tracks.mapIndexed { index, track ->
             track.toMediaItem(
                 neteaseQuality = neteaseQuality,
