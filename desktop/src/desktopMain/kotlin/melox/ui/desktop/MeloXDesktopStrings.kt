@@ -16,6 +16,7 @@ private object DesktopStrings {
 
 internal fun desktopString(key: String): String {
     val pinnedKey = when (key) {
+        "ui.desktop.onboarding.subtitle" -> "desktop_welcome_playback_subtitle"
         "ui.desktop.search.hint.netease" -> "desktop_public_catalog_search_hint"
         "ui.navigation.cloud" -> "desktop_cloud_action_title"
         "ui.cloud.upload_music" -> "desktop_cloud_action_upload"
