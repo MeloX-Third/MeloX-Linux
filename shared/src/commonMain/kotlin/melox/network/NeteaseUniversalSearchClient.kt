@@ -58,6 +58,7 @@ data class MeloXPodcastProgram(
     val radioId: Long,
     val radioName: String,
     val playbackSong: melox.model.SearchSong? = null,
+    val description: String? = null,
 )
 data class MeloXPodcastPage<T>(val values: List<T>, val hasMore: Boolean = false, val totalCount: Int = values.size)
 
@@ -392,6 +393,7 @@ class NeteaseUniversalSearchClient(
             radioId = radio.optLong("id", 0L),
             radioName = radio.optString("name").ifBlank { "未知播客" },
             playbackSong = song,
+            description = value.optString("description").takeIf(String::isNotBlank),
         )
     }
 
