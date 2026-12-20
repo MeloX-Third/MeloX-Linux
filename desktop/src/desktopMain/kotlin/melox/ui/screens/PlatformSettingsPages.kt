@@ -228,7 +228,13 @@ internal fun ListenTogetherSettings() {
 
 @Composable
 internal fun DeveloperSettings() {
-    // Pinned release builds omit the DEBUG-only performance/AutoMix controls.
+    SettingsGlassGroup {
+        SettingsExternalToggleRow(melox.ui.desktop.desktopString("ui.desktop.perf.title"),
+            MeloXSettingsRuntime.performanceOverlayEnabled, "setting-developer_performance_overlay",
+            subtitle = melox.ui.desktop.desktopString("ui.desktop.perf.description")) {
+            MeloXSettingsPreferences.setBoolean("developer_performance_overlay", it)
+        }
+    }
     Spacer(Modifier.height(10.dp))
 }
 
