@@ -654,6 +654,10 @@ private fun GeneralSettings() {
 @Composable
 private fun AppearanceSettings() {
     val r = MeloXSettingsRuntime
+    if (melox.ui.desktop.LocalDesktopPageAppearanceChoiceAllowed.current) {
+        SettingsGlassGroup { melox.ui.desktop.DesktopPageAppearanceChoice("setting-page_appearance") }
+        Spacer(Modifier.height(10.dp))
+    }
     SettingsGlassGroup {
         SettingsChoice("settings_player_shell", "player_shell", r.playerShell,
             listOf(MeloXPlayerShell.AppleMusic to "Apple Music", MeloXPlayerShell.Classic to pinnedString("settings_player_shell_classic"))) {

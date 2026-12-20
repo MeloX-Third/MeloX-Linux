@@ -208,10 +208,15 @@ internal const val MELOX_CLOUD_CONTROL_MESSAGE =
     "我希望你能了解最新的功能：云控。关于云控，你可以在“云控隐私协议”里面查看详细内容。云控只用于控制音乐源及其下属兼容功能，不用于其他目的。启用后，MeloX 会在每次应用进入前台时检查一次签名配置，并在应用保持前台运行期间每两小时检查一次。你可以选择拒绝或确定；确定代表你同意云控隐私协议，拒绝不会影响未依赖云控的功能，之后也可以随时在设置中修改选择。"
 
 @Composable
-internal fun MeloXConnectServiceDialog(onLater: () -> Unit, onLogin: () -> Unit) {
+internal fun MeloXConnectServiceDialog(
+    onLater: () -> Unit,
+    onLogin: () -> Unit,
+    appearanceChoice: @Composable () -> Unit,
+) {
     MeloXGlassDialog(true, onDismiss = onLater, modifier = Modifier.testTag("onboarding-connect")) {
         Text(pinnedString("app_connect_title"), style = MaterialTheme.typography.titleLarge)
         Text(pinnedString("app_connect_body"), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .64f))
+        Column(Modifier.fillMaxWidth().padding(top = 16.dp)) { appearanceChoice() }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MeloXGlassButton(onLater, Modifier.weight(1f).testTag("onboarding-later"), style = MeloXGlassButtonStyle.Plain) { Text(pinnedString("app_later")) }
             MeloXGlassButton(onLogin, Modifier.weight(1f).testTag("onboarding-login"), style = MeloXGlassButtonStyle.BorderedProminent) { Text(pinnedString("app_login_netease")) }
