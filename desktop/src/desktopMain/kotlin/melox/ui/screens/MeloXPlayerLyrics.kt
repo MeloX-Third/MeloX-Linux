@@ -60,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import melox.lyrics.*
 import melox.music.model.MusicTrack
 import melox.playback.PlaybackCommands
@@ -76,6 +77,7 @@ import melox.network.MeloXHttpClient
 import okhttp3.Request
 import melox.ui.navigation.MeloXBackHandler
 import java.awt.Toolkit
+import java.awt.EventQueue
 import java.awt.datatransfer.StringSelection
 import java.io.File
 import javax.swing.JFileChooser
@@ -573,9 +575,9 @@ private fun MeloXLyricSharePanel(track: MusicTrack, sourceColor: Color, snapshot
                 generating = true
                 scope.launch {
                     try {
-                        val chooser = JFileChooser().apply { selectedFile = File("${track.title.replace(Regex("[\\/:*?\"<>|]"), "_")}-歌词.png") }
-                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                            withContext(Dispatchers.IO) { saveLyricShareImage(track, chosen, chooser.selectedFile) }
+                        val destination = chooseLyricShareImageDestination("${track.title.replace(Regex("[\\/:*?\"<>|]"), "_")}-歌词.png")
+                        if (destination != null) {
+                            withContext(Dispatchers.IO) { saveLyricShareImage(track, chosen, destination) }
                             status = "歌词图片已保存"
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
@@ -597,6 +599,32 @@ private fun ShareAction(text: String, enabled: Boolean, modifier: Modifier, onCl
             fontWeight = FontWeight.SemiBold)
     }
 }
+
+/**
+ * A Swing modal pumps a nested EDT event loop. Posting its own event first lets the
+ * Compose input coroutine suspend and leave the frame dispatcher before that loop starts.
+ */
+private suspend fun chooseLyricShareImageDestination(suggestedName: String): File? =
+    suspendCancellableCoroutine { continuation ->
+        // Only accessed inside EDT events, including the event posted by cancellation.
+        var shown: JFileChooser? = null
+        continuation.invokeOnCancellation { EventQueue.invokeLater { shown?.cancelSelection() } }
+        EventQueue.invokeLater {
+            if (continuation.isActive) {
+                val result = runCatching {
+                    val chooser = JFileChooser().apply { selectedFile = File(suggestedName) }
+                    shown = chooser
+                    try {
+                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile
+                        else null
+                    } finally {
+                        shown = null
+                    }
+                }
+                continuation.resumeWith(result)
+            }
+        }
+    }
 
 /** MeloXLyricShareImage: same 1080px canvas, artwork, palette, offsets and line budget. */
 internal suspend fun saveLyricShareImage(track: MusicTrack, lines: List<LyricLine>, destination: File) {
