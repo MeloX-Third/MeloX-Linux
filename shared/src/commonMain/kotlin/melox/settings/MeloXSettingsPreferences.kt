@@ -64,7 +64,11 @@ object MeloXSettingsPreferences {
             "windows_close_to_tray" -> MeloXSettingsRuntime.closeToTrayEnabled = value
             "windows_immersive_caption" -> MeloXSettingsRuntime.immersiveCaptionEnabled = value
             "general_split_screen" -> MeloXSettingsRuntime.splitScreenEnabled = value
-            "lyrics_auto_select" -> MeloXSettingsRuntime.automaticLyricSelectionEnabled = value
+            "lyrics_auto_select" -> {
+                val changed = MeloXSettingsRuntime.automaticLyricSelectionEnabled != value
+                MeloXSettingsRuntime.automaticLyricSelectionEnabled = value
+                if (changed && !value) melox.lyrics.MeloXLyricsLoad.shared.cancelLocalAutomaticLoads()
+            }
             "bilibili_lyric_audio_alignment" -> MeloXSettingsRuntime.bilibiliLyricAudioAlignmentEnabled = value
             "experimental_lyric_strong_binding" -> MeloXSettingsRuntime.lyricStrongBindingEnabled = value
             "lyrics_romanization" -> MeloXSettingsRuntime.showLyricRomanization = value

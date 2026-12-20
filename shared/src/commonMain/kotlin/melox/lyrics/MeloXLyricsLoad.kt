@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 /** Provider-first load/AMLL upgrade with Android v0.6.5 translation-language snapshots. */
 class MeloXLyricsLoad(
@@ -31,6 +32,7 @@ class MeloXLyricsLoad(
         val registry: MusicProviderRegistry?,
         val bilibiliAlignment: Boolean,
         val cacheRevision: Long,
+        val localAutomaticRevision: Long?,
     )
     private val lock = Any()
     private val cache = object : LinkedHashMap<Key, LyricsDocument>(24, 0.75f, true) {
@@ -38,7 +40,8 @@ class MeloXLyricsLoad(
     }
     private val inFlight = mutableMapOf<Key, Deferred<LyricsDocument>>()
 
-    private val pendingUpgrades = mutableSetOf<Deferred<LyricsDocument>>()
+    private val pendingUpgrades = mutableMapOf<Deferred<LyricsDocument>, Key>()
+    private val localAutomaticRevision = AtomicLong()
     private val mutableRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val revision: kotlinx.coroutines.flow.StateFlow<Long> = mutableRevision
 
@@ -47,20 +50,38 @@ class MeloXLyricsLoad(
         val retired = synchronized(lock) {
             mutableRevision.value += 1L
             cache.clear()
-            (inFlight.values.toList() + pendingUpgrades).also { inFlight.clear(); pendingUpgrades.clear() }
+            (inFlight.values.toList() + pendingUpgrades.keys).also { inFlight.clear(); pendingUpgrades.clear() }
+        }
+        retired.forEach { it.cancel() }
+    }
+
+    /** Turning off the setting retires only this app's automatic local lyric jobs, not saved lyric files or other sources. */
+    internal fun cancelLocalAutomaticLoads() {
+        val retired = synchronized(lock) {
+            localAutomaticRevision.incrementAndGet()
+            val loads = inFlight.filterKeys { it.localAutomaticRevision != null }
+            val upgrades = pendingUpgrades.filterValues { it.localAutomaticRevision != null }
+            inFlight.keys.removeAll(loads.keys)
+            pendingUpgrades.keys.removeAll(upgrades.keys)
+            loads.values + upgrades.keys
         }
         retired.forEach { it.cancel() }
     }
 
     private fun requireCurrent(key: Key) {
         if (key.cacheRevision != revision.value) throw CancellationException("Lyric cache was cleared")
+        if (key.localAutomaticRevision != null &&
+            (key.localAutomaticRevision != localAutomaticRevision.get() || !MeloXSettingsRuntime.automaticLyricSelectionEnabled)) {
+            throw CancellationException("Automatic local lyrics were turned off")
+        }
     }
 
     private fun key(track: MusicTrack, registry: MusicProviderRegistry?, preference: MeloXLyricPreference): Key {
-        val automatic = MeloXSettingsRuntime.automaticLyricSelectionEnabled || track.id.source == MusicSource.Local
+        val automatic = MeloXSettingsRuntime.automaticLyricSelectionEnabled
         return Key(track, automatic,
             if (automatic && MeloXSettingsRuntime.lyricStrongBindingEnabled) LyricBindingStore.read(track.id) else null,
-            preference, registry, MeloXSettingsRuntime.bilibiliLyricAudioAlignmentEnabled, revision.value)
+            preference, registry, MeloXSettingsRuntime.bilibiliLyricAudioAlignmentEnabled, revision.value,
+            if (automatic && track.id.source == MusicSource.Local) localAutomaticRevision.get() else null)
     }
 
     /** Collection belongs to the screen's media/language identity; cancellation suppresses stale upgrades. */
@@ -79,7 +100,10 @@ class MeloXLyricsLoad(
         if (track.id.source == MusicSource.Bilibili || !key.automatic || initial.source == LyricSource.AmlL || initial.lines.isEmpty()) return@flow
         val upgrade = synchronized(lock) {
             requireCurrent(key)
-            workerScope.async { safe { sources.amll(track, registry, key.preference) } }.also { pendingUpgrades.add(it) }
+            workerScope.async {
+                requireCurrent(key)
+                safe { sources.amll(track, registry, key.preference) }
+            }.also { pendingUpgrades[it] = key }
         }
         try {
             val authored = withTimeoutOrNull(15_000L) { upgrade.await() } ?: return@flow
@@ -128,10 +152,14 @@ class MeloXLyricsLoad(
 
     private suspend fun loadDocument(key: Key): LyricsDocument {
         val (track, automatic, binding, preference, registry) = key
+        requireCurrent(key)
         if(track.id.source==MusicSource.Local) {
             val local=if(registry==null) melox.provider.local.LocalProvider()
                 else registry[MusicSource.Local] as? melox.provider.local.LocalProvider
             local?.localSidecar(track)?.let { return it }
+            // Turning automatic selection off is an offline boundary for local media. The provider's
+            // general lyrics() can look up a recognized track online, so never call it from this branch.
+            if (!automatic) return local?.localCachedLyrics(track) ?: LyricsDocument(emptyList())
         }
         if (!automatic) return safe { sources.provider(track, registry, preference) }
         if (track.id.source == MusicSource.Bilibili) {
@@ -146,6 +174,7 @@ class MeloXLyricsLoad(
         // outside the caller's scope so a slow losing source cannot delay first paint.
         val jobs = order.associateWith { source ->
             workerScope.async {
+                requireCurrent(key)
                 safe {
                     when (source) {
                         LyricAutoSource.Current -> sources.provider(track, registry, preference)

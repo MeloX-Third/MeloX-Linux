@@ -198,6 +198,12 @@ class LocalProvider(
         repository.track(track.id.value)?.let {LocalLyricsFiles.read(it.contentUri)}
     }
 
+    /** App-owned cache only: unlike lyrics(), this never resolves the recognized identity online. */
+    internal suspend fun localCachedLyrics(track: MusicTrack): LyricsDocument? = withContext(Dispatchers.IO) {
+        if (track.id.source != MusicSource.Local) return@withContext null
+        repository.track(track.id.value)?.cachedLyrics?.takeIf { it.lines.isNotEmpty() }
+    }
+
     override suspend fun lyrics(track: MusicTrack): LyricsDocument = withContext(Dispatchers.IO) {
         val local = repository.track(track.id.value) ?: return@withContext LyricsDocument(emptyList())
         LocalLyricsFiles.read(local.contentUri)?.let { return@withContext it }
