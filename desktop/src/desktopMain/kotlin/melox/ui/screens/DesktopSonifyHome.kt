@@ -44,6 +44,7 @@ internal data class SonifyHomeShelf(val key: String, val title: String, val card
 
 /** Read only an existing local index (no scan, acquisition, playback or account setup). */
 internal val LocalSonifyHomeIndex = staticCompositionLocalOf<(suspend () -> List<MusicTrack>)?> { null }
+internal val LocalSonifyQueueIds = staticCompositionLocalOf<List<MusicResourceId>?> { null }
 internal val LocalSonifyProviderHomeFixture = staticCompositionLocalOf<(suspend () -> melox.music.model.MusicHomeFeed)?> { null }
 
 internal fun sonifyHomeRecommendations(active: List<MusicTrack>, local: List<MusicTrack>, seed: Int): List<MusicTrack> =
@@ -64,26 +65,55 @@ internal fun DesktopSonifyHome(
     shelves: List<SonifyHomeShelf>,
     loading: Boolean,
     failed: Boolean,
+    poolScope: SonifyPoolScope?,
     onRetry: () -> Unit,
 ) {
-    var local by remember(sourceKey) { mutableStateOf<List<MusicTrack>>(emptyList()) }
     val testIndex = LocalSonifyHomeIndex.current
+    var localSnapshot by remember(sourceKey, testIndex) { mutableStateOf<List<MusicTrack>?>(null) }
     LaunchedEffect(sourceKey, testIndex) {
         try {
             val loaded = testIndex?.invoke() ?: withContext(Dispatchers.IO) {
                 LocalProvider().aggregationTracks(page = 1, pageSize = 1_000).items
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            local = loaded
+            localSnapshot = loaded
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            local = emptyList()
+            localSnapshot = emptyList()
         }
     }
-    val recommendations = remember(sourceKey, seeds, local) {
+    val confirmedLocalSnapshot = localSnapshot
+    val local = confirmedLocalSnapshot.orEmpty()
+    val catalogueReady = confirmedLocalSnapshot != null && !loading
+    val freshRecommendations = remember(sourceKey, seeds, local) {
         sonifyHomeRecommendations(seeds, local, sourceKey.hashCode())
     }
+    // Account-private and providers without a known session revision keep the
+    // old one-shot rendering. For the two verified source scopes, the live
+    // library/seed set is the complete authorization list for this process pool.
+    val eligible = remember(poolScope, seeds, local) {
+        if (poolScope == null) emptyMap()
+        else (seeds.asSequence() + local.asSequence()).filter { track ->
+            val type = track.id.source
+            val id = track.id.value
+            (type == poolScope.source || type == MusicSource.Local) &&
+                id.length in 1..120 && id.all { it.isLetterOrDigit() || it in "-_." } &&
+                (type != MusicSource.Netease || id.all { it in '0'..'9' })
+        }.associateBy { it.id }
+    }
+    val queueFixture = LocalSonifyQueueIds.current
+    val queueIds = if (poolScope != null && queueFixture == null) {
+        val queue by melox.playback.PlaybackCommands.queue.collectAsState()
+        remember(queue.songs) { queue.songs.asSequence().mapNotNull { song ->
+            song.providerTrack?.id ?: song.neteaseSongId?.let { MusicResourceId(MusicSource.Netease, it.toString()) }
+        }.take(128).toList() }
+    } else queueFixture.orEmpty()
+    var selectedIds by remember(poolScope) { mutableStateOf<List<MusicResourceId>>(emptyList()) }
+    LaunchedEffect(poolScope, eligible, queueIds, catalogueReady) {
+        selectedIds = desktopSonifyPool.update(poolScope, eligible.keys, eligible.keys.take(512), queueIds, indexReady = catalogueReady)
+    }
+    val recommendations = if (poolScope == null || eligible.isEmpty()) freshRecommendations else selectedIds.mapNotNull(eligible::get)
     val nonEmptyShelves = shelves.filter { it.cards.isNotEmpty() }
     BoxWithConstraints(Modifier.fillMaxSize().background(MeloXColors.pageBackground()).testTag("sonify-home")) {
         val heroWidth = if (maxWidth < 500.dp) 176.dp else 210.dp
