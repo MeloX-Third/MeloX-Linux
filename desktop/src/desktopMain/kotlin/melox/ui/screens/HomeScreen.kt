@@ -1,4 +1,5 @@
 package melox.ui.screens
+import kotlinx.coroutines.ensureActive
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +29,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import melox.settings.DesktopPageAppearance
+import melox.settings.DesktopPageAppearancePreference
+import melox.ui.legal.pinnedString
 import melox.music.model.MusicHomeFeed
 import melox.music.model.MusicPlaylistSummary
 import melox.music.model.MusicSource
@@ -117,6 +121,8 @@ private fun NeteaseHome(
     val session = remember { melox.account.NeteaseSessionStore() }
     val client = remember { melox.library.NeteaseLibraryClient(cookieProvider = { melox.account.NeteaseSessionStore.readCookie() }) }
     val cache = remember { melox.library.NeteaseLibraryCache() }
+    val pageAppearance by DesktopPageAppearancePreference.current.collectAsState()
+    var contentOwner by remember { mutableStateOf<String?>(null) }
     var content by remember { mutableStateOf<melox.library.NeteaseHomeContent?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -137,6 +143,7 @@ private fun NeteaseHome(
     val podcastClient = remember { melox.network.NeteaseUniversalSearchClient(cookieProvider = { melox.account.NeteaseSessionStore.readCookie() }) }
 
     val cacheKey = "${session.cookie.hashCode()}_${melox.settings.MeloXSettingsRuntime.musicArea}_${melox.settings.MeloXSettingsRuntime.podcastsEnabled}"
+    val activeContentKey by rememberUpdatedState(cacheKey)
 
     suspend fun refresh(forceServer: Boolean) {
         if (refreshing) return
@@ -152,7 +159,9 @@ private fun NeteaseHome(
                 )
             }
         }.onSuccess {
+            if (activeContentKey != cacheKey) return@onSuccess
             content = it
+            contentOwner = cacheKey
             cache.saveHomeContent(cacheKey, it)
             error = null
         }.onFailure { error = it.message ?: "首页加载失败" }
@@ -161,6 +170,7 @@ private fun NeteaseHome(
 
     LaunchedEffect(cacheKey) {
         content = cache.loadHomeContent(cacheKey)
+        contentOwner = cacheKey
         if (session.isLoggedIn && session.profile == null) session.refreshProfile()
         session.profile?.userId?.let { userId -> recentSongs = cache.loadSnapshot(userId)?.recentSongs.orEmpty() }
         if (session.isLoggedIn && melox.settings.MeloXSettingsRuntime.listeningHistoryEnabled) {
@@ -193,6 +203,50 @@ private fun NeteaseHome(
     } ?: listOfNotNull(NeteaseBlock("", "", section = "QuickActions").takeIf {
         melox.settings.MeloXSettingsRuntime.homeQuickActionsEnabled
     })
+
+    if (pageAppearance == DesktopPageAppearance.Sonify) {
+        val displayContent = content.takeIf { contentOwner == cacheKey }
+        val displayBlocks = blocks.takeIf { displayContent != null }.orEmpty()
+        val podcasts = displayContent?.podcasts.orEmpty().takeIf {
+            melox.settings.MeloXSettingsRuntime.podcastsEnabled && melox.settings.MeloXSettingsRuntime.podcastsHomePlacement
+        }.orEmpty()
+        val openPodcast: (melox.library.NeteaseHomePodcast) -> Unit = { item ->
+            scope.launch {
+                try { homePodcast = podcastClient.podcastDetail(item.id) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { error = pinnedString("desktop_sonify_home_unavailable") }
+            }
+        }
+        val shelves = buildList {
+            displayBlocks.forEachIndexed { index, block ->
+                if (block.songs.isNotEmpty()) add(SonifyHomeShelf("netease-songs-$index", block.title, block.songs.map { song ->
+                    SonifyHomeCard(song.name, song.artists, song.artworkUrl) {
+                        melox.playback.PlaybackCommands.playQueue(block.songs, song.id)
+                    }
+                }))
+                if (block.playlists.isNotEmpty()) add(SonifyHomeShelf("netease-playlists-$index", block.title, block.playlists.map { playlist ->
+                    SonifyHomeCard(playlist.name, playlist.creatorName, playlist.coverUrl) { onOpenPlaylist(playlist) }
+                }))
+            }
+            if (displayContent?.newAlbums?.isNotEmpty() == true) add(SonifyHomeShelf("netease-albums", pinnedString("desktop_sonify_home_albums"), displayContent.newAlbums.map { album ->
+                SonifyHomeCard(album.name, album.artistText, album.artworkUrl) {
+                    melox.ui.navigation.MeloXCollectionLaunchBus.open(melox.ui.navigation.MeloXCollectionTarget.Album(album.id, album.name))
+                }
+            }))
+            if (podcasts.isNotEmpty()) add(SonifyHomeShelf("netease-podcasts", pinnedString("desktop_sonify_home_podcasts"), podcasts.map { item ->
+                SonifyHomeCard(item.name, "", item.artworkUrl) { openPodcast(item) }
+            }))
+        }
+        Box(Modifier.fillMaxSize()) {
+            DesktopSonifyHome("netease:$cacheKey", MusicSource.Netease.displayName,
+                displayBlocks.flatMap { it.songs }.mapNotNull(::sonifyNeteaseTrack), shelves,
+                refreshing || contentOwner != cacheKey, error != null, onRetry = { scope.launch { refresh(true) } })
+            melox.ui.navigation.MeloXDetailOverlay(homePodcast, { homePodcast = null }) { podcast ->
+                PodcastDetail(podcastClient, podcast, onBack = { homePodcast = null })
+            }
+        }
+        return
+    }
 
     if (melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled) {
         melox.ui.desktop.MeloXDesktopHome(content, recentSongs, activeAction, refreshing, error, onAction = { title ->
@@ -463,8 +517,23 @@ private fun ProviderHome(source: MusicSource, onOpenPlaylist: (MusicPlaylistSumm
     var rankingSongs by remember(source) { mutableStateOf<List<melox.model.SearchSong>?>(null) }
     var rankingTitle by remember(source) { mutableStateOf("") }
     var retry by remember(source) { mutableIntStateOf(0) }
-    LaunchedEffect(source, retry) {
+    val pageAppearance by DesktopPageAppearancePreference.current.collectAsState()
+    val homeFixture = LocalSonifyProviderHomeFixture.current
+    LaunchedEffect(source, retry, homeFixture) {
         loading = true
+        if (homeFixture != null) {
+            try {
+                feed = homeFixture()
+                error = null
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = pinnedString("desktop_sonify_home_unavailable")
+            } finally {
+                loading = false
+            }
+            return@LaunchedEffect
+        }
         val registry = melox.music.provider.MeloXMusicProviders.create()
         val provider = runCatching { registry.require(source) }.getOrNull()
         val home = provider as? melox.music.provider.HomeFeedCapability
@@ -473,6 +542,43 @@ private fun ProviderHome(source: MusicSource, onOpenPlaylist: (MusicPlaylistSumm
             .onSuccess { feed = it; error = null }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "首页加载失败" }
         loading = false
+    }
+    if (pageAppearance == DesktopPageAppearance.Sonify) {
+        val songs = feed?.newSongs.orEmpty()
+        val shelves = listOf(
+            SonifyHomeShelf("provider-playlists", pinnedString("desktop_sonify_home_playlists"), feed?.recommendedPlaylists.orEmpty().map { item ->
+                SonifyHomeCard(item.title, item.creatorName.orEmpty(), item.artworkUrl) { onOpenPlaylist(item) }
+            }),
+            SonifyHomeShelf("provider-rankings", pinnedString("desktop_sonify_home_rankings"), feed?.rankings.orEmpty().map { item ->
+                SonifyHomeCard(item.title, "", item.artworkUrl) {
+                    rankingTitle = item.title
+                    rankingRequest?.cancel()
+                    rankingRequest = scope.launch {
+                        try {
+                            val loaded = loadProviderRankingSongs(source, item)
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            rankingSongs = loaded
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            error = pinnedString("desktop_sonify_home_unavailable")
+                        }
+                    }
+                }
+            }),
+            SonifyHomeShelf("provider-songs", pinnedString("desktop_sonify_home_songs"), songs.map { item ->
+                SonifyHomeCard(item.title, item.artists.joinToString(" / ") { it.name }, item.artworkUrl) {
+                    melox.playback.ProviderPlaybackCommands.playQueue(songs, item.id)
+                }
+            }),
+        )
+        Box(Modifier.fillMaxSize()) {
+            DesktopSonifyHome(source.toString(), source.displayName, songs, shelves, loading, error != null) { retry++ }
+            melox.ui.navigation.MeloXDetailOverlay(rankingSongs, { rankingSongs = null }) {
+                MeloXProviderSongListDetail(it, rankingTitle) { rankingSongs = null }
+            }
+        }
+        return
     }
     if (melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled) {
         Box(Modifier.fillMaxSize()) {

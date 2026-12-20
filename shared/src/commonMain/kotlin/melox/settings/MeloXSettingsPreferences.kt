@@ -192,6 +192,11 @@ object MeloXSettingsPreferences {
     }
 
     fun setString(key: String, value: String) {
+        if (key == DesktopPageAppearancePreference.storageKey) {
+            prefs().putString(key, value)
+            DesktopPageAppearancePreference.reload()
+            return
+        }
         if (key == "player_custom_background_path") MeloXSettingsRuntime.customBackgroundPath = value
         if (key == "system_font_scope") {
             val scope = MeloXFontPolicy.resolve(value, prefs().getBoolean("system_font", false))
@@ -280,6 +285,7 @@ object MeloXSettingsPreferences {
 
     fun reset() {
         prefs().clear()
+        DesktopPageAppearancePreference.reload()
         melox.playback.MeloXEqualizerSettings.resetLegacyOverrides()
         MeloXSettingsRuntime.initialize(force = true)
     }
