@@ -99,6 +99,11 @@ internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, load
 @Composable
 internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore? = null) {
     val store = remember { MeloXDownloadStore.instance() }
+    var browsingCollections by remember { mutableStateOf(false) }
+    if (browsingCollections) {
+        DesktopDownloadedCollections(store) { browsingCollections = false }
+        return
+    }
     val localIndex = store.localIndexState
     val providers = providerOverride ?: remember { MeloXProviderDownloadStore.get() }
     val songs = store.downloadedSongs + providers.downloads.map { MeloXLegacyUiBridge.track(it.track) }
@@ -108,6 +113,10 @@ internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore?
     DesktopLibrarySongs("ui.navigation.downloads", songs, tag = "desktop-downloads", headerActions = {
         DesktopDialogButton("ui.common.play_all", songs.isNotEmpty(), "desktop-downloads-play") { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } }
     }, preamble = {
+        item("downloaded-collections-entry") {
+            DesktopSettingsButton(downloadedCollectionsText("collections"),
+                Modifier.testTag("desktop-downloaded-collections")) { browsingCollections = true }
+        }
         if (!localIndex.complete) item("native-index-feedback") { melox.ui.screens.NativeDownloadIndexFeedback(store) }
         providers.manualFolderOutcome?.let { outcome -> item("provider-manual-folder-feedback") {
             melox.ui.screens.ProviderManualFolderFeedback(outcome)
