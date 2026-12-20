@@ -225,10 +225,10 @@ private fun NeteaseHome(
         val shelves = buildList {
             displayBlocks.forEachIndexed { index, block ->
                 if (block.songs.isNotEmpty()) add(SonifyHomeShelf("netease-songs-$index", block.title, block.songs.map { song ->
-                    SonifyHomeCard(song.name, song.artists, song.artworkUrl) {
+                    SonifyHomeCard(song.name, song.artists, song.artworkUrl, song.providerTrack?.id ?: song.id) {
                         melox.playback.PlaybackCommands.playQueue(block.songs, song.id)
                     }
-                }))
+                }, pagedSongs = true))
                 if (block.playlists.isNotEmpty()) add(SonifyHomeShelf("netease-playlists-$index", block.title, block.playlists.map { playlist ->
                     SonifyHomeCard(playlist.name, playlist.creatorName, playlist.coverUrl) { onOpenPlaylist(playlist) }
                 }))
@@ -575,10 +575,10 @@ private fun ProviderHome(source: MusicSource, onOpenPlaylist: (MusicPlaylistSumm
                 }
             }),
             SonifyHomeShelf("provider-songs", pinnedString("desktop_sonify_home_songs"), songs.map { item ->
-                SonifyHomeCard(item.title, item.artists.joinToString(" / ") { it.name }, item.artworkUrl) {
+                SonifyHomeCard(item.title, item.artists.joinToString(" / ") { it.name }, item.artworkUrl, item.id) {
                     melox.playback.ProviderPlaybackCommands.playQueue(songs, item.id)
                 }
-            }),
+            }, pagedSongs = true),
         )
         Box(Modifier.fillMaxSize()) {
             DesktopSonifyHome(source.toString(), source.displayName, songs, shelves, loading, error != null,
