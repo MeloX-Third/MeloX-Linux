@@ -2,17 +2,26 @@ package melox.ui.desktop
 
 import java.util.Locale
 import melox.download.MeloXDownloadedSong
+import melox.download.MeloXLocalDownloadIndexState
 import melox.music.model.MusicSource
 
 internal enum class DownloadedCollectionKind { Album, Artist, Playlist }
 
 /** Only already displayed, completed native records; no file, provider credential or URL fields. */
 internal data class DownloadedCollectionTrackKey(val source: MusicSource, val id: Long)
+/** A local-index locator, not a playback URL, path, credential, or entitlement. */
+internal data class DownloadedCollectionTarget(
+    val key: DownloadedCollectionTrackKey,
+    val completedAt: Long,
+    val bytes: Long,
+)
+
 internal data class DownloadedCollectionTrack(
     val key: DownloadedCollectionTrackKey,
     val title: String,
     val artist: String,
     val album: String,
+    val target: DownloadedCollectionTarget? = null,
 )
 internal data class DownloadedCollectionKey(
     val kind: DownloadedCollectionKind,
@@ -58,7 +67,9 @@ internal fun indexedDownloadedCollections(
         val album = publicDownloadText(song.album)
         val credit = publicDownloadText(song.artists)
         val title = publicDownloadText(song.name)
-        val track = DownloadedCollectionTrack(key, title, credit, album)
+        val target = record.downloadedAt.takeIf { it > 0 }
+            ?.let { DownloadedCollectionTarget(key, it, record.byteCount) }
+        val track = DownloadedCollectionTrack(key, title, credit, album, target)
         add(DownloadedCollectionKind.Album, song.albumId, album, credit, track)
         add(DownloadedCollectionKind.Artist, song.artistId, credit.substringBefore(" / "), "", track)
         record.sourcePlaylists.forEach { ref ->
@@ -69,6 +80,20 @@ internal fun indexedDownloadedCollections(
         .sortedWith(compareBy<DownloadedCollection> { it.title.lowercase(Locale.ROOT) }
             .thenBy { it.subtitle.lowercase(Locale.ROOT) }.thenBy { it.key.id })
         .groupBy { it.key.kind }
+}
+
+/** Re-check the current native index when clicked, and again when drawing the located row. */
+internal fun resolveDownloadedCollectionTarget(
+    index: MeloXLocalDownloadIndexState,
+    records: List<MeloXDownloadedSong>,
+    target: DownloadedCollectionTarget,
+): MeloXDownloadedSong? {
+    if (index.loading || index.issue != null || target.key.source != MusicSource.Netease ||
+        target.key.id <= 0 || target.completedAt <= 0 || target.bytes <= 0
+    ) return null
+    return records.singleOrNull {
+        it.song.neteaseSongId == target.key.id && it.song.id == target.key.id && it.byteCount > 0
+    }?.takeIf { it.downloadedAt == target.completedAt && it.byteCount == target.bytes }
 }
 
 internal data class FilteredDownloadedCollection(val collection: DownloadedCollection, val visibleCount: Int)

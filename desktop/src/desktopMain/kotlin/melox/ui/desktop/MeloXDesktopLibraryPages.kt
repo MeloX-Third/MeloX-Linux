@@ -39,6 +39,9 @@ import melox.ui.screens.cloudQuotaLabel
 import melox.ui.screens.desktopCloudEmptyLabel
 import melox.ui.screens.desktopCloudSession
 
+// Locating a completed record is read-only, even when its cached song has an HTTPS cover.
+private val LocalLibraryRowArtwork = staticCompositionLocalOf { true }
+
 /** DesktopLibraryView song/cloud/download sections. Every row is the Mac track row. */
 @Composable
 internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, loading: Boolean = false, error: String? = null,
@@ -47,6 +50,7 @@ internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, load
     emptyContent: (@Composable () -> Unit)? = null, footer: LazyListScope.() -> Unit = {},
     cloudEntryId: ((Int) -> Long)? = null, indexedRowActions: (@Composable (Int) -> Unit)? = null) {
     val scroll = rememberLazyListState()
+    val showsArtwork = LocalLibraryRowArtwork.current
     val queue by PlaybackCommands.queue.collectAsState()
     val playback by melox.player.AudioPlayer.state.collectAsState()
     val current = queue.songs.getOrNull(queue.index)?.id
@@ -81,7 +85,7 @@ internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, load
                     itemsIndexed(songs, key = { index, song -> cloudEntryId?.invoke(index) ?: song.providerTrack?.id?.toString() ?: song.id.toString() }) { index, song ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { DesktopCollectionTrackRow(index + 1, song, song.id == current, playback.isPlaying, false,
-                                { PlaybackCommands.playQueue(songs, song.id) }, { anchor = it; selected = song }, showsArtwork = true) }
+                                { PlaybackCommands.playQueue(songs, song.id) }, { anchor = it; selected = song }, showsArtwork = showsArtwork) }
                             rowActions?.invoke(song)
                             indexedRowActions?.invoke(index)
                         }
@@ -99,20 +103,64 @@ internal fun DesktopLibrarySongs(titleKey: String, songs: List<SearchSong>, load
 @Composable
 internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore? = null) {
     val store = remember { MeloXDownloadStore.instance() }
+    val collectionState = rememberDownloadedCollectionsState()
     var browsingCollections by remember { mutableStateOf(false) }
+    var focusedTarget by remember { mutableStateOf<DownloadedCollectionTarget?>(null) }
+    fun returnToCollection() {
+        focusedTarget = null
+        browsingCollections = true
+    }
     if (browsingCollections) {
-        DesktopDownloadedCollections(store) { browsingCollections = false }
+        DesktopDownloadedCollections(store, collectionState, onClose = { browsingCollections = false }, onReveal = { target ->
+            if (resolveDownloadedCollectionTarget(store.localIndexState, store.downloads, target) == null) false
+            else {
+                focusedTarget = target
+                browsingCollections = false
+                true
+            }
+        })
         return
     }
     val localIndex = store.localIndexState
     val providers = providerOverride ?: remember { MeloXProviderDownloadStore.get() }
-    val songs = store.downloadedSongs + providers.downloads.map { MeloXLegacyUiBridge.track(it.track) }
-    var exportMessage by remember { mutableStateOf<String?>(null) }
+    val focus = focusedTarget
+    val located = focus?.let { resolveDownloadedCollectionTarget(localIndex, store.downloads, it) }
+    val songs = if (focus == null) store.downloadedSongs + providers.downloads.map { MeloXLegacyUiBridge.track(it.track) }
+        else listOfNotNull(located?.song)
+    melox.ui.navigation.MeloXBackHandler(enabled = focus != null, priority = 2, onBack = ::returnToCollection)
+    var exportMessage by remember(focus) { mutableStateOf<String?>(null) }
     val exportSongs = melox.ui.screens.rememberDownloadExporter(providers) { exportMessage = it }
-    var deleting by remember { mutableStateOf<SearchSong?>(null) }
-    DesktopLibrarySongs("ui.navigation.downloads", songs, tag = "desktop-downloads", headerActions = {
-        DesktopDialogButton("ui.common.play_all", songs.isNotEmpty(), "desktop-downloads-play") { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } }
-    }, preamble = {
+    var deleting by remember(focus) { mutableStateOf<SearchSong?>(null) }
+    var unavailable by remember(focus) { mutableStateOf(false) }
+    fun stillAvailable(song: SearchSong): Boolean {
+        if (focus == null) return true
+        val latest = resolveDownloadedCollectionTarget(store.localIndexState, store.downloads, focus)?.song
+        val valid = latest === song
+        if (!valid) unavailable = true
+        return valid
+    }
+    CompositionLocalProvider(LocalLibraryRowArtwork provides (focus == null)) {
+      key(focus) {
+        DesktopLibrarySongs("ui.navigation.downloads", songs,
+        tag = if (focus == null) "desktop-downloads" else "desktop-downloads-focused",
+        headerActions = {
+            if (focus == null) DesktopDialogButton("ui.common.play_all", songs.isNotEmpty(), "desktop-downloads-play") {
+                songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) }
+            }
+        }, preamble = preamble@{
+        if (focus != null) {
+            item("downloaded-collection-located") {
+                Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DesktopSettingsButton(downloadedCollectionsText("back_to_collection"),
+                        Modifier.testTag("downloads-return-to-collection"), onClick = ::returnToCollection)
+                    DesktopSettingsButton(downloadedCollectionsText("show_all_downloads"),
+                        Modifier.testTag("downloads-show-all")) { focusedTarget = null }
+                    if (located != null) Text(downloadedCollectionsText("located_record"),
+                        Modifier.testTag("downloaded-collection-located"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            return@preamble
+        }
         item("downloaded-collections-entry") {
             DesktopSettingsButton(downloadedCollectionsText("collections"),
                 Modifier.testTag("desktop-downloaded-collections")) { browsingCollections = true }
@@ -167,12 +215,29 @@ internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore?
                 DesktopDialogButton("ui.common.cancel", tag = "desktop-download-cancel:${download.song.id}") { store.cancel(download.song.id) }
             }
         } }
-    }, emptyContent = if (localIndex.complete) null else ({}), rowActions = { song ->
-        DesktopSettingsButton(desktopString("ui.downloads.export.action"), Modifier.testTag("desktop-download-export:${song.id}")) { exportSongs(listOf(song)) }
-        DesktopSettingsButton(desktopString("ui.downloads.delete"), Modifier.testTag("desktop-download-remove:${song.id}"), destructive = true) { deleting = song } })
+        }, emptyContent = when {
+            focus != null -> ({ Text(downloadedCollectionsText("record_unavailable"),
+                Modifier.testTag("downloaded-collection-record-unavailable")) })
+            !localIndex.complete -> ({})
+            else -> null
+        }, rowActions = { song ->
+            DesktopSettingsButton(desktopString("ui.downloads.export.action"), Modifier.testTag("desktop-download-export:${song.id}")) {
+                if (stillAvailable(song)) exportSongs(listOf(song))
+            }
+            DesktopSettingsButton(desktopString("ui.downloads.delete"), Modifier.testTag("desktop-download-remove:${song.id}"), destructive = true) {
+                if (stillAvailable(song)) deleting = song
+            }
+        })
+      }
+    }
+    if (unavailable) DesktopMessageDialog("ui.library.error.title", downloadedCollectionsText("record_unavailable"),
+        { unavailable = false })
     exportMessage?.let { DesktopMessageDialog("ui.downloads.export.action", it, { exportMessage = null }) }
     deleting?.let { song -> DesktopMessageDialog("ui.downloads.delete", song.name, { deleting = null }, confirmKey = "ui.downloads.delete", onConfirm = {
-        song.providerTrack?.let { providers.remove(it.id) } ?: store.remove(song.id)
+        if (stillAvailable(song)) {
+            if (focus != null) store.remove(song.id)
+            else song.providerTrack?.let { providers.remove(it.id) } ?: store.remove(song.id)
+        }
         deleting = null
     }) }
     store.errorMessage?.let { DesktopMessageDialog("ui.library.error.title", it, store::clearError) }

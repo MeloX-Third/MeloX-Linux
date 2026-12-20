@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,9 +44,47 @@ import melox.download.MeloXDownloadedSong
 import melox.settings.MeloXAppLanguage
 import melox.ui.navigation.MeloXBackHandler
 
-/** The Downloads management page navigates here; opening it does not rescan, fetch or change storage. */
+internal class DownloadedCollectionsState(val groupScroll: LazyListState) {
+    var kind by mutableStateOf(DownloadedCollectionKind.Album)
+    var parentFilter by mutableStateOf("")
+    var childFilter by mutableStateOf("")
+    var selection by mutableStateOf<DownloadedCollectionKey?>(null)
+    var revealUnavailable by mutableStateOf(false)
+    var childScroll = LazyListState()
+        private set
+
+    fun choose(kind: DownloadedCollectionKind) {
+        if (kind != this.kind) {
+            this.kind = kind
+            parentFilter = ""
+            childFilter = ""
+            selection = null
+            revealUnavailable = false
+        }
+    }
+
+    fun open(key: DownloadedCollectionKey) {
+        childScroll = LazyListState()
+        childFilter = ""
+        selection = key
+        revealUnavailable = false
+    }
+}
+
 @Composable
-internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: () -> Unit) {
+internal fun rememberDownloadedCollectionsState(): DownloadedCollectionsState {
+    val groupScroll = rememberLazyListState()
+    return remember(groupScroll) { DownloadedCollectionsState(groupScroll) }
+}
+
+/** Both this page and its completed-row locator read only the current on-device index. */
+@Composable
+internal fun DesktopDownloadedCollections(
+    store: MeloXDownloadStore,
+    state: DownloadedCollectionsState,
+    onClose: () -> Unit,
+    onReveal: (DownloadedCollectionTarget) -> Boolean,
+) {
     val index = store.localIndexState
     val records = store.downloads.toList()
     val permitIndex = !index.loading && index.issue == null
@@ -60,28 +98,27 @@ internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: ()
         }
     }
     val data = prepared?.takeIf { permitIndex && it.first === records }?.second
-    var kindName by rememberSaveable { mutableStateOf(DownloadedCollectionKind.Album.name) }
-    val kind = DownloadedCollectionKind.entries.firstOrNull { it.name == kindName } ?: DownloadedCollectionKind.Album
-    var parentFilter by rememberSaveable(kindName) { mutableStateOf("") }
-    var childFilter by rememberSaveable { mutableStateOf("") }
-    var selection by remember { mutableStateOf<DownloadedCollectionKey?>(null) }
+    val kind = state.kind
+    val parentFilter = state.parentFilter
+    val childFilter = state.childFilter
+    val selection = state.selection
     val groups = data?.get(kind).orEmpty()
     val detail = groups.firstOrNull { it.key == selection }
 
     val back: () -> Unit = {
+        state.revealUnavailable = false
         if (selection != null) {
-            selection = null
-            childFilter = ""
+            state.selection = null
+            state.childFilter = ""
         } else onClose()
     }
     MeloXBackHandler(enabled = true, priority = 2, onBack = back)
     LaunchedEffect(permitIndex, data, selection) {
         if ((!permitIndex || data != null) && detail == null) {
-            selection = null
-            childFilter = ""
+            state.selection = null
+            state.childFilter = ""
         }
     }
-    val groupScroll = rememberLazyListState()
     val filterRequest = remember(groups, parentFilter) { CollectionFilterRequest(groups, parentFilter) }
     var filtered by remember { mutableStateOf<Pair<CollectionFilterRequest, List<FilteredDownloadedCollection>>?>(null) }
     LaunchedEffect(filterRequest) {
@@ -96,6 +133,7 @@ internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: ()
         TextButton(back, Modifier.padding(horizontal = 12.dp).testTag("downloaded-collections-back")) {
             Text(downloadedCollectionsText(if (detail != null) "collections" else "downloads"))
         }
+        if (state.revealUnavailable) DownloadedCollectionMessage("record_unavailable", "downloaded-collection-record-unavailable")
         if (detail == null) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                 Text(downloadedCollectionsText("collections"), Modifier.semantics { heading() },
@@ -108,7 +146,7 @@ internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: ()
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     DownloadedCollectionKind.entries.forEach { type ->
                         TextButton(
-                            onClick = { kindName = type.name },
+                            onClick = { state.choose(type) },
                             modifier = Modifier.weight(1f).testTag("downloaded-collection-kind:${type.name}").semantics {
                                 if (kind == type) stateDescription = downloadedCollectionsText("selected")
                             },
@@ -118,10 +156,10 @@ internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: ()
                         }
                     }
                 }
-                DownloadedCollectionSearch(parentFilter, { parentFilter = it }, "downloaded-collections-filter")
+                DownloadedCollectionSearch(parentFilter, { state.parentFilter = it }, "downloaded-collections-filter")
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("downloaded-collection-results"),
-                state = groupScroll, contentPadding = PaddingValues(top = 8.dp, bottom = 145.dp)) {
+                state = state.groupScroll, contentPadding = PaddingValues(top = 8.dp, bottom = 145.dp)) {
                 when {
                     index.loading || (permitIndex && (data == null || matching == null)) -> item("loading") {
                         CircularProgressIndicator(Modifier.padding(20.dp).testTag("downloaded-collections-loading"))
@@ -135,8 +173,7 @@ internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: ()
                     }
                     else -> itemsIndexed(matching, key = { _, item -> item.collection.key }) { index, item ->
                         DownloadedCollectionRow(item.collection.title, item.collection.subtitle, item.visibleCount, "downloaded-collection:$index") {
-                            childFilter = ""
-                            selection = item.collection.key
+                            state.open(item.collection.key)
                         }
                         HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     }
@@ -155,11 +192,11 @@ internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: ()
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(downloadedCollectionsText("scope"), Modifier.padding(vertical = 7.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                DownloadedCollectionSearch(childFilter, { childFilter = it }, "downloaded-collection-track-filter")
+                DownloadedCollectionSearch(childFilter, { state.childFilter = it }, "downloaded-collection-track-filter")
             }
             androidx.compose.runtime.key(detail.key) {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("downloaded-collection-tracks"),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 145.dp)) {
+                    state = state.childScroll, contentPadding = PaddingValues(top = 8.dp, bottom = 145.dp)) {
                     if (visible.isEmpty()) item("empty") {
                         DownloadedCollectionMessage("no_matches", "downloaded-collection-track-empty")
                     }
@@ -167,7 +204,15 @@ internal fun DesktopDownloadedCollections(store: MeloXDownloadStore, onClose: ()
                         DownloadedCollectionRow(
                             item.title.ifEmpty { downloadedCollectionsText("unnamed") },
                             listOf(item.artist, item.album).filter(String::isNotBlank).joinToString(" · "),
-                            null, "downloaded-collection-track:$index", null,
+                            null, "downloaded-collection-track:$index",
+                            action = item.target?.let { target ->
+                                {
+                                    TextButton(onClick = { state.revealUnavailable = !onReveal(target) },
+                                        modifier = Modifier.testTag("downloaded-collection-show-in-downloads:${target.key.id}")) {
+                                        Text(downloadedCollectionsText("show_in_downloads"))
+                                    }
+                                }
+                            }, open = null,
                         )
                         HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     }
@@ -198,7 +243,10 @@ private fun DownloadedCollectionMessage(text: String, tag: String) {
 }
 
 @Composable
-private fun DownloadedCollectionRow(title: String, subtitle: String, count: Int?, tag: String, open: (() -> Unit)?) {
+private fun DownloadedCollectionRow(
+    title: String, subtitle: String, count: Int?, tag: String,
+    action: (@Composable () -> Unit)? = null, open: (() -> Unit)?,
+) {
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag(tag)
         .then(if (open != null) Modifier.clickable(role = Role.Button, onClick = open) else Modifier)
         .padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -207,6 +255,7 @@ private fun DownloadedCollectionRow(title: String, subtitle: String, count: Int?
             if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        action?.invoke()
         if (count != null) {
             Text(downloadedCollectionsText("tracks").replace("%d", count.toString()), Modifier.padding(start = 10.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
@@ -255,5 +304,13 @@ private val downloadedCollectionsLabels = mapOf(
     "no_matches" to listOf("No matching indexed downloads.", "没有匹配的已索引下载记录。", "沒有符合的已索引下載記錄。",
         "一致するインデックス済みダウンロードはありません。", "Eşleşen dizinlenmiş indirme yok."),
     "unnamed" to listOf("Unnamed track", "未命名曲目", "未命名曲目", "名前のない曲", "Adsız parça"),
+    "show_in_downloads" to listOf("Show in Downloads", "在下载中查看", "在下載中查看", "ダウンロードで表示", "İndirilenlerde göster"),
+    "back_to_collection" to listOf("Back to collection", "返回合集", "返回合集", "コレクションに戻る", "Koleksiyona dön"),
+    "show_all_downloads" to listOf("Show all downloads", "查看全部下载", "查看全部下載", "すべてのダウンロードを表示", "Tüm indirmeleri göster"),
+    "located_record" to listOf("Showing the completed download from this collection.", "正在查看合集中的这条已完成下载。",
+        "正在查看合集中的這筆已完成下載。", "コレクション内のダウンロード完了項目を表示しています。", "Bu koleksiyondaki tamamlanmış indirme gösteriliyor."),
+    "record_unavailable" to listOf("This completed record could not be found in the current local index.",
+        "当前本地索引找不到这条已完成下载。", "目前本機索引找不到這筆已完成下載。",
+        "現在のローカルインデックスに、このダウンロード完了項目が見つかりません。", "Bu tamamlanmış indirme güncel yerel dizinde bulunamadı."),
     "tracks" to listOf("%d tracks", "%d 首", "%d 首", "%d 曲", "%d parça"),
 )
