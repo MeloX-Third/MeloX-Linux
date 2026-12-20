@@ -5,6 +5,7 @@ import melox.audio.MusicQualityPreferences
 import melox.audio.MusicQualityRuntime
 import melox.download.MeloXDownloadStore
 import melox.model.SearchSong
+import melox.library.PlaylistTrackOccurrence
 import melox.music.model.MusicSource
 import melox.music.model.MusicTrack
 import melox.music.provider.PlaybackAccountStore
@@ -58,16 +59,26 @@ fun classicQueueIndex(songs: List<SearchSong>, currentIndex: Int, track: MusicTr
 data class PlaybackQueueSnapshot(
     val songs: List<SearchSong>,
     val index: Int,
-    val origins: List<String> = emptyList(),
-    val entryIds: List<String> = emptyList(),
-)
+    val origins: List<String>,
+    val entryIds: List<String>,
+    val activePlaylistOccurrence: PlaylistTrackOccurrence?,
+) {
+    constructor(
+        songs: List<SearchSong>, index: Int,
+        origins: List<String> = emptyList(), entryIds: List<String> = emptyList(),
+    ) : this(songs, index, origins, entryIds, null)
+}
 
 data class QueueEntry(
     val song: SearchSong,
     val origin: String,
     val originalIndex: Int,
     val entryId: String,
-)
+    val playlistOccurrence: PlaylistTrackOccurrence?,
+) {
+    constructor(song: SearchSong, origin: String, originalIndex: Int, entryId: String) :
+        this(song, origin, originalIndex, entryId, null)
+}
 
 object PlaybackCommands {
     private const val TAG = "MeloXPlayback"
@@ -97,15 +108,27 @@ object PlaybackCommands {
 
     internal fun publishQueue(player: MeloXDesktopPlayer) {
         val entries = player.entries()
+        val index = player.currentMediaItemIndex
         _queue.value = PlaybackQueueSnapshot(
             songs = entries.map { it.song },
-            index = player.currentMediaItemIndex,
+            index = index,
             origins = entries.map { it.origin },
             entryIds = entries.map { it.entryId },
+            activePlaylistOccurrence = entries.getOrNull(index)?.playlistOccurrence,
         )
         player.persistSnapshot()
         MeloXLastPlaybackStore.save(player)
         MeloXPlaybackEvents.publish(player, MeloXPlaybackEvents.Kind.Queue)
+    }
+
+    /** Only true Local playlist details supply provenance. Other queue callers are unchanged. */
+    fun playLocalPlaylistQueue(
+        rows: List<SearchSong>, occurrences: List<PlaylistTrackOccurrence?>, selectedQueueIndex: Int,
+    ) {
+        if (selectedQueueIndex !in rows.indices) return
+        val tracks = rows.map { it.providerTrack ?: return }
+        if (tracks.any { it.id.source != MusicSource.Local }) return
+        ProviderPlaybackCommands.playIndexedLocalQueue(tracks, selectedQueueIndex, vettedLocalPlaylistOccurrences(rows, occurrences))
     }
 
     /** Explicit queue-row activation, not the generic resume/seek-to-index action. */
@@ -497,7 +520,17 @@ class MeloXDesktopPlayer internal constructor(
         startPositionMs: Long,
         origins: List<String>,
         originalIndexes: List<Int>,
+    ) = setMediaItems(items, startIndex, startPositionMs, origins, originalIndexes, emptyList())
+
+    internal fun setMediaItems(
+        items: List<SearchSong>,
+        startIndex: Int,
+        startPositionMs: Long,
+        origins: List<String>,
+        originalIndexes: List<Int>,
+        playlistOccurrences: List<PlaylistTrackOccurrence?>,
     ) {
+        val occurrences = vettedLocalPlaylistOccurrences(items, playlistOccurrences)
         maySkipOnSavedOfflinePlay = false
         generation += 1
         resolveJob?.cancel()
@@ -513,6 +546,7 @@ class MeloXDesktopPlayer internal constructor(
                     origin = origins.getOrElse(index) { PlaybackCommands.QUEUE_ORIGIN_BASE },
                     originalIndex = originalIndexes.getOrElse(index) { index },
                     entryId = UUID.randomUUID().toString(),
+                    playlistOccurrence = occurrences.getOrNull(index),
                 ),
             )
         }

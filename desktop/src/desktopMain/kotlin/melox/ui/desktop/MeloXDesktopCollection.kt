@@ -264,9 +264,17 @@ internal fun MeloXDesktopCollectionDetail(
                         }
                         val offset = indexOffset
                         itemsIndexed(group, key = { index, song -> "${song.providerTrack?.id ?: song.id}:${offset + index}" }) { index, song ->
+                            val current = when {
+                                locator == null -> playingId == song.id
+                                locator.localPlaylistIdentity != null -> {
+                                    val rowOccurrence = locator.visibleOccurrences.getOrNull(offset + index)
+                                    if (locator.activeOccurrence != null) melox.library.matchesPlaylistOccurrence(locator.activeOccurrence, rowOccurrence)
+                                    else rowOccurrence?.matchingCount == 1 && rowOccurrence.track == locator.currentTrack
+                                }
+                                else -> locator.currentTrack != null && song.playlistTrackIdentity() == locator.currentTrack
+                            }
                             DesktopCollectionTrackRow(if (groupsByDisc) song.trackNumber ?: (offset + index + 1) else offset + index + 1,
-                                song, if (locator == null) playingId == song.id else
-                                    locator.currentTrack != null && song.playlistTrackIdentity() == locator.currentTrack,
+                                song, current,
                                 isPlaying, showsAlbumColumn,
                                 { if (onIndexedSong != null) onIndexedSong(song, offset + index) else onSong(song) },
                                 onMore?.let { action -> { anchor -> onMenuAnchor(anchor); action(song) } })

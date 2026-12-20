@@ -34,6 +34,8 @@ import melox.library.NeteaseLibraryClient
 import melox.library.NeteasePlaylistDetail
 import melox.library.NeteasePlaylistSummary
 import melox.model.SearchSong
+import melox.library.playlistTrackOccurrences
+import melox.library.playlistTrackIdentity
 import melox.music.model.MusicSource
 import melox.music.provider.MeloXLegacyUiBridge
 import melox.music.provider.MeloXMusicProviders
@@ -136,17 +138,32 @@ fun PlaylistDetailScreen(
     val songs = detail?.songs.orEmpty()
     val isLocalPlaylist = playlist.providerPlaylist?.id?.source == MusicSource.Local
     val query = if (isLocalPlaylist) filter.trim() else filter
-    val filteredIndexes = songs.indices.filter { index -> songs[index].let {
-        query.isBlank() || it.name.contains(query, true) || it.artists.contains(query, true) || it.album.contains(query, true)
-    } }
-    val filtered = filteredIndexes.map(songs::get)
+    val filteredIndexes = remember(songs, query) {
+        songs.indices.filter { index -> songs[index].let {
+            query.isBlank() || it.name.contains(query, true) || it.artists.contains(query, true) || it.album.contains(query, true)
+        } }
+    }
+    val filtered = remember(songs, filteredIndexes) { filteredIndexes.map(songs::get) }
+    val localPlaylistResource = playlist.providerPlaylist?.id?.takeIf {
+        isLocalPlaylist && it == detail?.summary?.providerPlaylist?.id
+    }
+    val allOccurrences = remember(localPlaylistResource, songs) {
+        localPlaylistResource?.let { playlistTrackOccurrences(it, songs) }.orEmpty()
+    }
+    val visibleOccurrences = remember(allOccurrences, filteredIndexes) {
+        if (allOccurrences.isEmpty()) emptyList() else filteredIndexes.map(allOccurrences::get)
+    }
+    val frameTrack = queue.songs.getOrNull(queue.index)?.playlistTrackIdentity()
+    val activeLocalOccurrence = queue.activePlaylistOccurrence.takeIf { isLocalPlaylist && it?.track == frameTrack }
+    val currentPlaylistTrack = if (isLocalPlaylist) frameTrack else activeTrack?.id
     // Android playlist playback uses the displayed rows, in their order.
     // Keep the existing unfiltered behavior for all non-local providers.
     val playbackRows = if (isLocalPlaylist) filtered else songs
     fun playDisplayedRow(index: Int) {
         val queueIndex = if (isLocalPlaylist) index else filteredIndexes.getOrNull(index) ?: return
         val row = playbackRows.getOrNull(queueIndex) ?: return
-        PlaybackCommands.playQueue(playbackRows, row.id, selectedQueueIndex = queueIndex)
+        if (isLocalPlaylist) PlaybackCommands.playLocalPlaylistQueue(playbackRows, visibleOccurrences, queueIndex)
+        else PlaybackCommands.playQueue(playbackRows, row.id, selectedQueueIndex = queueIndex)
     }
     val totalDurationMs = songs.sumOf { it.durationMs }
 
@@ -178,8 +195,19 @@ fun PlaylistDetailScreen(
             isPlaying = playbackState.isPlaying,
             onRetry = { refreshRevision++ },
             onBack = onBack,
-            onPlayAll = { playbackRows.firstOrNull()?.let { PlaybackCommands.playQueue(playbackRows, it.id) } },
-            onShuffle = { playbackRows.shuffled().let { rows -> rows.firstOrNull()?.let { PlaybackCommands.playQueue(rows, it.id) } } },
+            onPlayAll = {
+                if (isLocalPlaylist) playDisplayedRow(0)
+                else playbackRows.firstOrNull()?.let { PlaybackCommands.playQueue(playbackRows, it.id) }
+            },
+            onShuffle = {
+                if (isLocalPlaylist) {
+                    val order = playbackRows.indices.shuffled()
+                    PlaybackCommands.playLocalPlaylistQueue(order.map(playbackRows::get), order.map(visibleOccurrences::getOrNull), 0)
+                } else {
+                    val rows = playbackRows.shuffled()
+                    rows.firstOrNull()?.let { PlaybackCommands.playQueue(rows, it.id) }
+                }
+            },
             isFavorite = subscribed == true,
             favoriteEnabled = !busy,
             onFavorite = if (playlist.providerPlaylist != null) null else {{
@@ -203,13 +231,18 @@ fun PlaylistDetailScreen(
             }},
             filter = filter,
             onFilterChange = { filter = it },
-            onSong = { if (isLocalPlaylist) playDisplayedRow(filtered.indexOf(it)) else PlaybackCommands.playQueue(songs, it.id) },
+            onSong = { song ->
+                if (isLocalPlaylist) filtered.indices.singleOrNull { filtered[it] === song }?.let(::playDisplayedRow)
+                else PlaybackCommands.playQueue(songs, song.id)
+            },
             onMore = { actionSong = it },
             onMenuAnchor = { menuAnchor = it },
             status = operation,
             tag = "desktop-playlist-detail",
             playlistLocation = DesktopPlaylistLocation(playlist.providerPlaylist?.id?.toString() ?: "netease:${playlist.id}",
-                songs, activeTrack?.id, clearFilter = { filter = "" }),
+                songs, currentPlaylistTrack, clearFilter = { filter = "" },
+                activeOccurrence = activeLocalOccurrence, allOccurrences = allOccurrences, visibleOccurrences = visibleOccurrences,
+                localPlaylistIdentity = localPlaylistResource),
             collectionActions = editableLocal?.let { target ->
                 { close -> LocalPlaylistEditMenu(localEditor, target, true, close) }
             },

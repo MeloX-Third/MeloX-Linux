@@ -9,6 +9,7 @@ import melox.music.model.MusicSource
 import melox.music.model.MusicTrack
 import melox.music.model.ProviderTrackMetadata
 import melox.model.SearchSong
+import melox.library.PlaylistTrackOccurrence
 import java.util.UUID
 
 /** Queue entry point for QQ/Kugou and future mixed-provider results. */
@@ -28,12 +29,20 @@ object ProviderPlaybackCommands {
         onFailure: ((Throwable) -> Unit)? = null,
     ) = playDesktopQueue(tracks, selectedTrackId, startPositionMs, selectedQueueIndex, onFailure)
 
+    internal fun playIndexedLocalQueue(
+        tracks: List<MusicTrack>, selectedQueueIndex: Int, occurrences: List<PlaylistTrackOccurrence?>,
+    ) {
+        val selectedTrack = tracks.getOrNull(selectedQueueIndex) ?: return
+        playDesktopQueue(tracks, selectedTrack.id, 0L, selectedQueueIndex, null, occurrences)
+    }
+
     private fun playDesktopQueue(
         tracks: List<MusicTrack>,
         selectedTrackId: MusicResourceId,
         startPositionMs: Long,
         selectedQueueIndex: Int?,
         onFailure: ((Throwable) -> Unit)?,
+        playlistOccurrences: List<PlaylistTrackOccurrence?> = emptyList(),
     ) {
         if (tracks.isEmpty()) return
         ProviderPlaybackRuntime.initialize()
@@ -56,8 +65,7 @@ object ProviderPlaybackCommands {
         player.onFailure = onFailure
         player.setMediaItems(
             tracks.map { track -> melox.music.provider.MeloXLegacyUiBridge.track(track) },
-            startIndex,
-            startPositionMs,
+            startIndex, startPositionMs, emptyList(), emptyList(), playlistOccurrences,
         )
         player.prepare()
         player.play()

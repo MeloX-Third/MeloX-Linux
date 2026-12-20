@@ -48,6 +48,8 @@ internal object MeloXPlaybackQueueStore {
                 put("origin", entry.origin)
                 put("originalIndex", entry.originalIndex)
                 put("entryId", entry.entryId)
+                entry.playlistOccurrence?.takeIf { validLocalPlaylistOccurrence(entry.song, it) }
+                    ?.let { put("localPlaylistRow", localPlaylistOccurrenceToJson(it)) }
             })
         }
         getPreferences(PREFS).putValues(mapOf(QUEUE to array.toString(), INDEX to index.toString(),
@@ -91,6 +93,7 @@ internal object MeloXPlaybackQueueStore {
                     origin=value.optString("origin").ifBlank { PlaybackCommands.QUEUE_ORIGIN_BASE },
                     originalIndex=value.optInt("originalIndex",PlaybackCommands.QUEUE_ORIGINAL_INDEX_UNSET),
                     entryId=savedId ?: java.util.UUID.randomUUID().toString(),
+                    playlistOccurrence=localPlaylistOccurrenceFromJson(value.optJSONObject("localPlaylistRow"),song),
                 ))
             }
         }
