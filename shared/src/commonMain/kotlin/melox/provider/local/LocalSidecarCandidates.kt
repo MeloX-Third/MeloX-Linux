@@ -30,7 +30,9 @@ internal object LocalSidecarCandidates {
                 val ext=name.substringAfterLast('.',"").lowercase(Locale.ROOT)
                 ext in extensions && name.substringBeforeLast('.').equals(base,ignoreCase=true)
             }.use { files -> files.filter { candidate -> Files.isRegularFile(candidate,NOFOLLOW_LINKS) }
-                .sortedWith(compareBy<Path> {it.fileName.toString().lowercase(Locale.ROOT)}.thenBy {it.fileName.toString()})
+                // A plain-text fallback cannot displace an already eligible timed candidate.
+                .sortedWith(compareBy<Path> { it.fileName.toString().endsWith(".txt", ignoreCase = true) }
+                    .thenBy { it.fileName.toString().lowercase(Locale.ROOT) }.thenBy {it.fileName.toString()})
                 .take(MaxCandidates) }
         } catch(_:Exception){return emptyList()}
         return candidates.mapNotNull { eligible ->

@@ -10,7 +10,7 @@ data class LyricSyllable(
 )
 
 /** Authored word timing and LRC-inferred display durations must not be conflated. */
-enum class LyricTimingKind { Precise, LineSynchronized }
+enum class LyricTimingKind { Precise, LineSynchronized, Untimed }
 
 enum class LyricHighlightStrategy {
     /**
@@ -72,8 +72,11 @@ data class LyricsDocument(
     /** Whether line-timed lyrics may be expanded into synthetic per-grapheme timing. */
     val pseudoTimingAllowed: Boolean = true,
 ) {
+    /** Text without timestamps uses Untimed lines, not a synthesized timeline. */
+    val isUnsynchronized: Boolean = lines.isNotEmpty() && lines.all { it.timingKind == LyricTimingKind.Untimed }
+
     fun highlightedIndex(positionMs: Long, strategy: LyricHighlightStrategy = LyricHighlightStrategy.LineStart): Int? {
-        if (lines.isEmpty()) return null
+        if (isUnsynchronized || lines.isEmpty()) return null
         var low = 0
         var high = lines.size
         while (low < high) {
@@ -103,7 +106,7 @@ data class LyricsDocument(
  * document when the provider did not actually return word timing.
  */
 fun LyricsDocument.withPseudoTiming(): LyricsDocument {
-    if (!pseudoTimingAllowed) return this
+    if (isUnsynchronized || !pseudoTimingAllowed) return this
     return copy(
         lines = lines.mapIndexed { index, line ->
             if (line.syllables.isNotEmpty() || line.text.isBlank()) return@mapIndexed line

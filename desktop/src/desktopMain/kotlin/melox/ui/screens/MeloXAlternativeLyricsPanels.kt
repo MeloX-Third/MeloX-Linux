@@ -37,13 +37,16 @@ import melox.settings.MeloXTextPVStyle
 import kotlin.math.PI
 import kotlin.math.sin
 
-private data class AlternativeLyricsState(val lines: List<LyricLine>, val index: Int, val loading: Boolean, val error: String?)
+private data class AlternativeLyricsState(val lines: List<LyricLine>, val index: Int, val loading: Boolean, val error: String?, val untimed: LyricsDocument? = null)
 
 /** All presentations consume the existing provider-first/AMLL loader and real output clock. */
 @Composable
 private fun rememberAlternativeLyrics(track: MusicTrack, active: Boolean, authoredOnly: Boolean = false): AlternativeLyricsState {
     val loaded = LocalMeloXPlayerLyrics.current ?: rememberMeloXPlayerLyrics(track)
     val displayDocument = LocalSharedLyricDocument.current ?: loaded.document
+    if (displayDocument?.isUnsynchronized == true) {
+        return AlternativeLyricsState(displayDocument.lines, 0, loaded.loading, loaded.error, displayDocument)
+    }
     val document = remember(displayDocument, authoredOnly, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
         displayDocument?.let { if (!authoredOnly && MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
     }
@@ -76,6 +79,10 @@ private fun rememberAlternativeLyrics(track: MusicTrack, active: Boolean, author
 internal fun MeloXAlternativeLyricsPanel(track: MusicTrack, modifier: Modifier = Modifier, onInteraction: () -> Unit = {}, active: Boolean = true) {
     val style = MeloXSettingsRuntime.lyricsStyle
     val state = rememberAlternativeLyrics(track, active, authoredOnly = style == MeloXLyricsStyle.TextPV)
+    state.untimed?.let { plain ->
+        key(track.id) { MeloXUnsynchronizedLyrics(plain, LocalMeloXLyricSurface.current.foreground, active, modifier) }
+        return
+    }
     val loaded = LocalMeloXPlayerLyrics.current
     val displayDocument = LocalSharedLyricDocument.current ?: loaded?.document
     val tagged = modifier.testTag("player-lyrics").semantics {
@@ -215,6 +222,10 @@ private fun TextPVComposition(line: LyricLine, next: LyricLine?, style: MeloXTex
 @Composable
 internal fun MeloXSkylineLyricsPanel(track: MusicTrack, modifier: Modifier = Modifier, onInteraction: () -> Unit = {}, active: Boolean = true) {
     val state = rememberAlternativeLyrics(track, active)
+    state.untimed?.let { plain ->
+        key(track.id) { MeloXUnsynchronizedLyrics(plain, Color.White, active, modifier.testTag("player-skyline")) }
+        return
+    }
     val position by AudioPlayer.positionMs.collectAsState()
     val advance = effectiveBilibiliLyricAdvance(MeloXSettingsRuntime.lyricAdvanceMs, rememberBilibiliLyricOffset(track))
     val phase = remember { Animatable(0f) }

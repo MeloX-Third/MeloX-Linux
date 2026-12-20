@@ -194,6 +194,10 @@ private fun LyricsPageContent(
     }
     val state = LocalMeloXPlayerLyrics.current ?: rememberMeloXPlayerLyrics(track)
     val displayDocument = LocalSharedLyricDocument.current ?: state.document
+    displayDocument?.takeIf { it.isUnsynchronized }?.let { plain ->
+        key(track.id) { MeloXUnsynchronizedLyrics(plain, surface.foreground, interactive, modifier) }
+        return
+    }
     val playback by AudioPlayer.state.collectAsState()
     val renderedPosition = remember(track.id) { mutableLongStateOf(AudioPlayer.positionMs.value) }
     var anchorPosition by remember(track.id) { mutableLongStateOf(AudioPlayer.positionMs.value) }

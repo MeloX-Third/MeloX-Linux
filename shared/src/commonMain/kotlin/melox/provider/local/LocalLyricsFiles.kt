@@ -1,6 +1,8 @@
 package melox.provider.local
 
 import melox.lyrics.LrcLyricsParser
+import melox.lyrics.LyricLine
+import melox.lyrics.LyricTimingKind
 import melox.lyrics.LyricifyLyricsParser
 import melox.lyrics.LyricSource
 import melox.lyrics.LyricsDocument
@@ -26,14 +28,32 @@ internal object LocalLyricsFiles {
         }
     }
     fun read(location:String):LyricsDocument? =
-        LocalSidecarCandidates.read(location, setOf("lrc", "ttml", "lys", "lyl")) { ext, bytes ->
+        LocalSidecarCandidates.read(location, setOf("lrc", "ttml", "lys", "lyl", "txt")) { ext, bytes ->
             val decoded = text(bytes, legacyChinese = ext == "lys" || ext == "lyl")
             when (ext) {
+                "txt" -> readPlainText(decoded)
                 "ttml" -> TtmlLyricsParser.parse(decoded)
                 "lys" -> LyricifyLyricsParser.parseSyllable(decoded)
                 "lyl" -> LyricifyLyricsParser.parseLines(decoded)
                 else -> LrcLyricsParser.parse(decoded)
             }.copy(source = LyricSource.Local, pseudoTimingAllowed = false)
-        }.maxWithOrNull(compareBy<LyricsDocument> {document->document.lines.count{it.syllables.isNotEmpty()}}
+        }.maxWithOrNull(compareBy<LyricsDocument> { !it.isUnsynchronized }
+            .thenBy {document->document.lines.count{it.syllables.isNotEmpty()}}
             .thenBy {it.lines.size})
+
+    private val metadataLine = Regex("^\\[(ar|al|ti|by|offset|re|ve|length):[^]\\r\\n]*]$", RegexOption.IGNORE_CASE)
+    private val taggedTime = Regex("^\\[\\d{1,4}:\\d{2}(?:[.:]\\d{1,3})?]")
+    private const val PlainMaxLines = 20_000
+    private const val PlainMaxLineChars = 16_384
+
+    private fun readPlainText(decoded: String): LyricsDocument {
+        val empty = LyricsDocument(emptyList(), pseudoTimingAllowed = false)
+        if (decoded.any { it.isISOControl() && it != '\r' && it != '\n' && it != '\t' }) return empty
+        val content = decoded.lineSequence().map(String::trim).filter { it.isNotEmpty() && !metadataLine.matches(it) }
+            .take(PlainMaxLines + 1).toList()
+        // Use a timed sidecar extension for timed data: do not fake timestamps in the reader.
+        if (content.size > PlainMaxLines || content.any { it.length > PlainMaxLineChars || taggedTime.containsMatchIn(it) }) return empty
+        return LyricsDocument(content.map { LyricLine(timeMs = 0L, text = it, timingKind = LyricTimingKind.Untimed) },
+            pseudoTimingAllowed = false)
+    }
 }
