@@ -1,6 +1,7 @@
 package melox.ui.screens
 
 import melox.ui.desktop.desktopVerticalScroll
+import melox.ui.desktop.favoritesText
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
@@ -243,7 +247,8 @@ fun SettingsScreen(
     }
     melox.ui.layout.MeloXAdaptiveDetail(route != null, onDismiss = { route = null }) { shown ->
     MeloXInterruptiblePage(shown, motion, onBack = { route = null }, modifier = Modifier.zIndex(1f)) {
-        detailRoute?.let { SettingsDetail(it, currentSource, onSourceSelected, onOpenMessages, onBack = { route = null }) }
+        detailRoute?.let { SettingsDetail(it, currentSource, onSourceSelected, onOpenMessages,
+            onOpenFavoritesSettings = { route = SettingsRoute.Content }, onBack = { route = null }) }
     }
     }
     }
@@ -285,6 +290,11 @@ private fun DesktopSettingsLayout(
     val colors = MaterialTheme.colorScheme
     var search by remember { mutableStateOf("") }
     var resetConfirmation by remember { mutableStateOf(false) }
+    val pageScroll = rememberScrollState()
+    var favoritesNavigation by remember { mutableIntStateOf(0) }
+    LaunchedEffect(favoritesNavigation) {
+        if (favoritesNavigation != 0) pageScroll.scrollTo(0)
+    }
     val normalized = search.trim().lowercase()
     val matchingRoutes = SettingsSections.flatMap { it.second }.filter {
         "${it.title} ${it.subtitle} ${it.keywords}".lowercase().contains(normalized)
@@ -343,7 +353,7 @@ private fun DesktopSettingsLayout(
                 Box(Modifier.fillMaxWidth().height(.65.dp).background(colors.outlineVariant.copy(alpha = .7f)))
                 Column(
                     Modifier.fillMaxWidth().weight(1f)
-                        .desktopVerticalScroll().padding(16.dp)
+                        .desktopVerticalScroll(pageScroll).padding(16.dp)
                         .then(if (selected == SettingsRoute.General) Modifier.testTag("settings-general") else Modifier),
                 ) {
                     melox.ui.input.BasicTextField(search, { search = it }, singleLine = true,
@@ -402,7 +412,10 @@ private fun DesktopSettingsLayout(
                             Spacer(Modifier.height(20.dp))
                     }
                     Column(Modifier.fillMaxWidth().testTag("settings-page:${selected.name}")) {
-                        SettingsRouteContent(selected, currentSource, onOpenMessages)
+                        SettingsRouteContent(selected, currentSource, onOpenMessages) {
+                            onSelected(SettingsRoute.Content)
+                            favoritesNavigation++
+                        }
                     }
                     if (selected == SettingsRoute.General) {
                         Spacer(Modifier.height(18.dp))
@@ -521,6 +534,7 @@ private fun SettingsDetail(
     currentSource: MusicSource,
     onSourceSelected: (MusicSource) -> Unit,
     onOpenMessages: () -> Unit,
+    onOpenFavoritesSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
     if (route == SettingsRoute.DailyHistory) {
@@ -532,18 +546,19 @@ private fun SettingsDetail(
         modifier = Modifier.testTag("settings-${route.name.lowercase()}")) {
         item(key = "settings-detail:${route.name}") {
           Column {
-            SettingsRouteContent(route, currentSource, onOpenMessages)
+            SettingsRouteContent(route, currentSource, onOpenMessages, onOpenFavoritesSettings)
           }
         }
     }
 }
 
 @Composable
-private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSource, onOpenMessages: () -> Unit) {
+private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSource, onOpenMessages: () -> Unit,
+    onOpenFavoritesSettings: () -> Unit) {
     when (route) {
         SettingsRoute.DailyHistory -> Text(route.subtitle)
         SettingsRoute.General -> GeneralSettings()
-        SettingsRoute.Appearance -> AppearanceSettings()
+        SettingsRoute.Appearance -> AppearanceSettings(onOpenFavoritesSettings)
         SettingsRoute.Content -> ContentSettings()
         SettingsRoute.TabLayout -> TabLayoutSettings(currentSource)
         SettingsRoute.Playback -> PinnedPlaybackSettings()
@@ -648,7 +663,7 @@ private fun GeneralSettings() {
 }
 
 @Composable
-private fun AppearanceSettings() {
+private fun AppearanceSettings(onOpenFavoritesSettings: () -> Unit) {
     val r = MeloXSettingsRuntime
     if (melox.ui.desktop.LocalDesktopPageAppearanceChoiceAllowed.current) {
         SettingsGlassGroup { melox.ui.desktop.DesktopPageAppearanceChoice("setting-page_appearance") }
@@ -691,7 +706,11 @@ private fun AppearanceSettings() {
     SettingsGlassGroup { SettingsToggleRow("settings_immersive_playback", "immersive_playback", false) }
     Spacer(Modifier.height(10.dp))
     SettingsGlassGroup {
-        UnifiedFavoritesSettings()
+        MeloXIosListRow(
+            modifier = Modifier.testTag("unified-favorites-open-content").semantics { role = Role.Button },
+            title = favoritesText("open_content"),
+            onClick = onOpenFavoritesSettings,
+        )
         // These two source labels are literal Chinese even in the default Android locale.
         SettingsExternalToggleRow("隐藏歌单搜索栏", r.playlistSearchBarHidden, "setting-library_playlist_search_hidden") {
             MeloXSettingsPreferences.setBoolean("library_playlist_search_hidden", it)
@@ -711,6 +730,7 @@ private fun ContentSettings() {
         SettingsToggleRow("settings_content_hq_playlists", "content_high_quality_playlist", true)
         SettingsToggleRow("settings_content_play_count", "content_playlist_play_count", true)
         CrossProviderFallbackSetting()
+        UnifiedFavoritesSettings()
     }
 }
 
