@@ -15,13 +15,14 @@ private object DesktopStrings {
 }
 
 internal fun desktopString(key: String): String {
-    val cloudKey = when (key) {
+    val pinnedKey = when (key) {
+        "ui.desktop.search.hint.netease" -> "desktop_public_catalog_search_hint"
         "ui.navigation.cloud" -> "desktop_cloud_action_title"
         "ui.cloud.upload_music" -> "desktop_cloud_action_upload"
         "ui.cloud.delete" -> "desktop_cloud_action_delete"
         else -> null
     }
-    if (cloudKey != null) return melox.ui.legal.pinnedString(cloudKey)
+    if (pinnedKey != null) return melox.ui.legal.pinnedString(pinnedKey)
     val locale = melox.settings.MeloXAppLanguage.locale
     val simplified = locale.language == "zh" && locale.script != "Hant" && locale.country !in setOf("TW", "HK", "MO")
     return checkNotNull((if (simplified) DesktopStrings.chinese.getProperty(key) else null)
