@@ -439,6 +439,7 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
             fun playEntry() { entryId?.let(PlaybackCommands::activateQueueEntry) }
             var menu by remember(entryId) { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().height(48.dp)
+                .upcomingQueueShortcuts(entryId, active)
                 .graphicsLayer {
                     translationY = dragOffset
                     val scale = if (dragging) 1.025f else 1f
@@ -476,9 +477,10 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
                 }
                 }
                 Box {
-                    DesktopIconButton(MeloXSymbol.Ellipsis, "desktop-queue-menu:$index", desktopString("ui.common.more"), color, width = 28, iconSize = 14) { menu = true }
-                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                    DesktopQueueMoreButton(index, desktopString("ui.common.more"), color) { menu = true }
+                    DesktopQueueEntryMenu(menu, entryId, active, onDismiss = { menu = false }) {
                         androidx.compose.material3.DropdownMenuItem(text = { Text(desktopString("ui.common.play")) }, onClick = { menu = false; playEntry() })
+                        if (index > queue.index) DesktopQueueReorderItems(queue, entryId, active) { menu = false }
                         if (index != queue.index) androidx.compose.material3.DropdownMenuItem(text = { Text(desktopString("ui.desktop.player.remove_from_queue")) }, onClick = {
                             menu = false
                             PlaybackCommands.queue.value.entryIds.indexOf(entryId).takeIf { it >= 0 }?.let { player?.removeAt(it) }
