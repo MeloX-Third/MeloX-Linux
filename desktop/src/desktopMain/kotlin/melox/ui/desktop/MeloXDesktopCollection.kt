@@ -6,7 +6,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import melox.library.PlaylistLocation
-import melox.library.findPlaylistLocation
 import melox.library.playlistTrackIdentity
 import melox.library.playlistTrackListIndex
 import melox.music.model.MusicResourceId
@@ -111,19 +110,23 @@ internal fun MeloXDesktopCollectionDetail(
     val listState = rememberLazyListState()
     val locator = playlistLocation?.takeIf { !groupsByDisc && extraContent == null }
     val locationScope = rememberCoroutineScope()
-    var locationRequest by remember(locator?.playlistIdentity) { mutableStateOf<MusicResourceId?>(null) }
-    var locationMessage by remember(locator?.playlistIdentity, locator?.currentTrack) { mutableStateOf<String?>(null) }
+    var locationRequest by remember(locator?.playlistIdentity) { mutableStateOf<PlaylistLocationRequest?>(null) }
+    var locationMessage by remember(locator?.playlistIdentity, locator?.currentTrack, locator?.activeOccurrence) { mutableStateOf<String?>(null) }
     fun locate() {
         if (locator == null || loading || error != null) return
         locationMessage = null
-        when (findPlaylistLocation(locator.currentTrack, locator.allTracks, songs)) {
+        locationRequest = null
+        val result = locator.resolve(songs)
+        val request = locator.currentTrack?.let { PlaylistLocationRequest(locator.playlistIdentity, it, locator.activeOccurrence) }
+        when (result) {
             PlaylistLocation.NoTrack -> locationMessage = "ui.desktop.playlist.locate.no_current"
             PlaylistLocation.OutsideList -> locationMessage = "ui.desktop.playlist.locate.outside"
+            PlaylistLocation.ExactOccurrenceUnavailable -> locationMessage = "occurrence-unavailable"
             PlaylistLocation.HiddenByFilter -> {
-                locationRequest = locator.currentTrack
+                locationRequest = request
                 locator.clearFilter()
             }
-            is PlaylistLocation.VisibleRow -> locationRequest = locator.currentTrack
+            is PlaylistLocation.VisibleRow -> locationRequest = request
         }
     }
     fun scrollTop() {
@@ -131,14 +134,16 @@ internal fun MeloXDesktopCollectionDetail(
         locationMessage = null
         if (listState.layoutInfo.totalItemsCount > 0) locationScope.launch { listState.scrollToItem(0) }
     }
-    LaunchedEffect(locationRequest, locator?.currentTrack, locator?.playlistIdentity, songs, loading, error, status) {
+    LaunchedEffect(locationRequest, locator?.currentTrack, locator?.activeOccurrence, locator?.playlistIdentity,
+        locator?.allOccurrences, locator?.visibleOccurrences, songs, loading, error, status) {
         val target = locationRequest ?: return@LaunchedEffect
-        if (locator == null || target != locator.currentTrack || error != null) {
+        if (locator == null || target.track != locator.currentTrack || target.occurrence != locator.activeOccurrence ||
+            target.playlistIdentity != locator.playlistIdentity || error != null) {
             locationRequest = null
             return@LaunchedEffect
         }
         if (loading) return@LaunchedEffect
-        val found = findPlaylistLocation(target, locator.allTracks, songs)
+        val found = locator.resolve(songs)
         if (found is PlaylistLocation.VisibleRow) {
             val row = playlistTrackListIndex(found.rowIndex, status != null)
             // A filter change replaces the dataset. Request the row on the next
@@ -151,7 +156,8 @@ internal fun MeloXDesktopCollectionDetail(
             if (measured == null && listState.layoutInfo.totalItemsCount > row) listState.scrollToItem(row)
             locationRequest = null
         } else if (found != PlaylistLocation.HiddenByFilter) {
-            locationMessage = "ui.desktop.playlist.locate.outside"
+            locationMessage = if (found == PlaylistLocation.ExactOccurrenceUnavailable)
+                "occurrence-unavailable" else "ui.desktop.playlist.locate.outside"
             locationRequest = null
         }
     }
@@ -193,7 +199,9 @@ internal fun MeloXDesktopCollectionDetail(
                 }
             }
             locationMessage?.let { key ->
-                Text(desktopString(key), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                val message = if (key == "occurrence-unavailable")
+                    playlistOccurrenceUnavailableText(melox.settings.MeloXAppLanguage.locale) else desktopString(key)
+                Text(message, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                     .testTag("desktop-playlist-locate-message"), color = colors.onSurfaceVariant, fontSize = 12.sp)
             }
             when {
