@@ -261,13 +261,9 @@ private fun SonifyIndexedLocalPage(page: SonifyLibraryPage) {
             val collections = groups
             if (collections == null) SonifyLibraryState(title, null, null)
             else Box(Modifier.fillMaxSize()) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 150.dp)) {
-                    item("header") { SonifyLibraryTitle(title, onRefresh = { refresh++ }) }
-                    if (collections.isEmpty()) item("empty") { Text(sonifyText("no_tags"), Modifier.padding(18.dp)) }
-                    itemsIndexed(collections) { index, item ->
-                        SonifyLibraryRow(item.title, item.subtitle, page.symbol(), "sonify-local-group:$index", true) { group = item }
-                        SonifyLibraryDivider()
-                    }
+                DesktopSonifyGroupBrowse(title, kind, collections, onRefresh = { refresh++ }) { index, item ->
+                    SonifyLibraryRow(item.title, item.subtitle, page.symbol(), "sonify-local-group:$index", true) { group = item }
+                    SonifyLibraryDivider()
                 }
                 MeloXDetailOverlay(group, { group = null }) { item ->
                     key(item.key) {
@@ -357,6 +353,14 @@ internal fun sonifyText(key: String): String {
 }
 
 private val sonifyLabels = mapOf(
+    "find_album" to listOf("Find an album or artist credit", "查找专辑或署名艺人", "尋找專輯或署名藝人", "アルバム名・アーティスト名で検索", "Albüm veya sanatçı ara"),
+    "find_artist" to listOf("Find an artist", "查找艺人", "尋找藝人", "アーティストを検索", "Sanatçı ara"),
+    "group_count" to listOf("Track count", "按曲数", "按曲數", "曲数順", "Parça sayısı"),
+    "group_name" to listOf("Name", "按名称", "按名稱", "名前順", "Ad"),
+    "group_asc" to listOf("Ascending", "升序", "遞增", "昇順", "Artan"),
+    "group_desc" to listOf("Descending", "降序", "遞減", "降順", "Azalan"),
+    "group_jump" to listOf("Jump to…", "跳至…", "跳至…", "頭文字へ…", "Harfe git…"),
+    "group_no_matches" to listOf("No matching groups.", "没有匹配的分组。", "沒有符合的群組。", "一致するグループはありません。", "Eşleşen grup yok."),
     "song_search" to listOf("Search songs", "搜索歌曲", "搜尋歌曲", "曲を検索", "Şarkı ara"),
     "clear_search" to listOf("Clear", "清除", "清除", "クリア", "Temizle"),
     "song_no_matches" to listOf("No matching songs.", "没有匹配的歌曲。", "沒有符合的歌曲。", "該当する曲がありません。", "Eşleşen şarkı yok."),
