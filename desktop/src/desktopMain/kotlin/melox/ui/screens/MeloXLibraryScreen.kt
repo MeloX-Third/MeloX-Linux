@@ -122,7 +122,7 @@ fun LibraryScreen(
         SonifyLibrarySourceContent(navState, requestedPage)
         return
     }
-    LibrarySourceContent(navState, requestedPage)
+    UnifiedFavoritesLibraryHost { LibrarySourceContent(navState, requestedPage) }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -1056,7 +1056,8 @@ private fun SonifyLibrarySourceContent(navState: MeloXNavState?, requestedPage: 
         MusicSource.Jellyfin -> melox.provider.jellyfin.JellyfinSessionStore.revision.collectAsState().value
         else -> 0L
     }
-    val unified = false
+    val favoritesRevision by melox.music.provider.MeloXUnifiedFavorites.revision.collectAsState()
+    val unified = remember(favoritesRevision) { runCatching { melox.music.provider.MeloXUnifiedFavorites.enabled() }.getOrDefault(false) }
     val scopeIdentity = source
     val available = MeloXContentLayout.libraryPages(source)
     val openLogin: () -> Unit = {
@@ -1067,10 +1068,11 @@ private fun SonifyLibrarySourceContent(navState: MeloXNavState?, requestedPage: 
     val albums = "Albums" in available && provider is melox.music.provider.LibraryCollectionCapability
     val artists = "Artists" in available && provider is melox.music.provider.LibraryCollectionCapability
     key(scopeIdentity) {
-        melox.ui.desktop.DesktopSonifyLibrary(source, sourceLabel, requestedPage, generation to accountEpoch, playlist, albums, artists, unified, openLogin) { page, _ ->
+        melox.ui.desktop.DesktopSonifyLibrary(source, sourceLabel, requestedPage, generation to accountEpoch, playlist, albums, artists, unified, openLogin) { page, back ->
             when (page) {
                 melox.ui.desktop.SonifyLibraryPage.LocalSongs -> MeloXProviderLibraryScreen(MusicSource.Local, "Songs") {}
                 melox.ui.desktop.SonifyLibraryPage.LocalPlaylists -> MeloXProviderLibraryScreen(MusicSource.Local, "Playlists") {}
+                melox.ui.desktop.SonifyLibraryPage.UnifiedFavorites -> UnifiedFavoritesDetail(onBack = back)
                 melox.ui.desktop.SonifyLibraryPage.Downloads -> melox.ui.desktop.MeloXDesktopDownloads()
                 else -> page.shortcut?.let { shortcut ->
                     if (source == MusicSource.Netease) melox.ui.desktop.MeloXDesktopLibrary(shortcut, openLogin)

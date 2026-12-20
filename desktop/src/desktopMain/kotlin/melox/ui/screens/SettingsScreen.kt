@@ -695,6 +695,7 @@ private fun AppearanceSettings() {
     SettingsGlassGroup { SettingsToggleRow("settings_immersive_playback", "immersive_playback", false) }
     Spacer(Modifier.height(10.dp))
     SettingsGlassGroup {
+        UnifiedFavoritesSettings()
         // These two source labels are literal Chinese even in the default Android locale.
         SettingsExternalToggleRow("隐藏歌单搜索栏", r.playlistSearchBarHidden, "setting-library_playlist_search_hidden") {
             MeloXSettingsPreferences.setBoolean("library_playlist_search_hidden", it)

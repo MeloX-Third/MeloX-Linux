@@ -80,6 +80,8 @@ internal fun MeloXDesktopSongMenu(
     val writer = provider as? PlaylistWriteCapability
     val sync = provider as? PlaylistSyncCapability
     val local = (provider as? melox.provider.local.LocalProvider)?.takeIf { track?.id?.source == MusicSource.Local }
+    val localRevision by melox.music.provider.MeloXUnifiedFavorites.revision.collectAsState()
+    val appLocal = track?.id?.source == MusicSource.Local && remember(localRevision) { runCatching { melox.music.provider.MeloXUnifiedFavorites.enabled() }.getOrDefault(false) }
     val favoriteReader = provider as? FavoriteStateCapability
     val favoriteWriter = provider as? FavoriteCapability
     val loggedIn = NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())
@@ -115,14 +117,14 @@ internal fun MeloXDesktopSongMenu(
             finally { busy = false }
         }
     }
-    suspend fun readFavorite(): Boolean = if (id != null) {
+    suspend fun readFavorite(): Boolean = if (appLocal) withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.contains(requireNotNull(track)) } else if (id != null) {
         check(loggedIn) { desktopString("ui.desktop.sidebar.not_signed_in") }
         val user = NeteaseSearchClient(cookieProvider = cookie).accountProfile().userId
         withContext(Dispatchers.IO) { id in NeteaseLibraryClient(cookie).likedSongIdsBlocking(user) }
     } else requireNotNull(favoriteReader).isFavorite(requireNotNull(track))
 
     LaunchedEffect(song) {
-        if (id != null && loggedIn || favoriteReader != null) {
+        if (appLocal || id != null && loggedIn || favoriteReader != null) {
             try { liked = readFavorite() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Unknown is not an invented unliked state. Click retries the real reader. */ }
@@ -252,10 +254,11 @@ internal fun MeloXDesktopSongMenu(
             }
             DesktopMenuDivider()
             DesktopSongMenuItem(if (liked == true) "ui.song.unlike" else "ui.song.like", if (liked == true) MeloXSymbol.StarFill else MeloXSymbol.Star,
-                "favorite", !busy && (id != null || favoriteReader != null && favoriteWriter != null)) {
+                "favorite", !busy && (appLocal || id != null || favoriteReader != null && favoriteWriter != null)) {
                 operation {
                     val desired = !(liked ?: readFavorite())
-                    if (id != null) operations.setSongLiked(id, desired) else requireNotNull(favoriteWriter).setFavorite(requireNotNull(track), desired)
+                    if (appLocal) withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.set(requireNotNull(track), desired) }
+                    else if (id != null) operations.setSongLiked(id, desired) else requireNotNull(favoriteWriter).setFavorite(requireNotNull(track), desired)
                     liked = desired; onDismiss()
                 }
             }

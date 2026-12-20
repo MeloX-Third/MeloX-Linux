@@ -27,12 +27,15 @@ internal fun DesktopPlayerFavorite(track: MusicTrack, scale: Float, refreshKey: 
     val reader = provider as? FavoriteStateCapability
     val writer = provider as? FavoriteCapability
     val neteaseId = track.id.value.toLongOrNull()?.takeIf { track.id.source == MusicSource.Netease }
-    val supported = neteaseId != null || (reader != null && writer != null)
+    val localRevision by melox.music.provider.MeloXUnifiedFavorites.revision.collectAsState()
+    val appLocal = track.id.source == MusicSource.Local && remember(localRevision) { runCatching { melox.music.provider.MeloXUnifiedFavorites.enabled() }.getOrDefault(false) }
+    val supported = appLocal || neteaseId != null || (reader != null && writer != null)
     val session by NeteaseSessionStore.revision.collectAsState()
     var liked by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     suspend fun read(): Boolean {
+        if (appLocal) return withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.contains(track) }
         return if (neteaseId != null) {
             check(NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())) { desktopString("ui.desktop.sidebar.not_signed_in") }
             val cookie = { NeteaseSessionStore.readCookie() }
@@ -40,7 +43,7 @@ internal fun DesktopPlayerFavorite(track: MusicTrack, scale: Float, refreshKey: 
             withContext(Dispatchers.IO) { neteaseId in NeteaseLibraryClient(cookie).likedSongIdsBlocking(profile.userId) }
         } else requireNotNull(reader).isFavorite(track)
     }
-    LaunchedEffect(session, refreshKey) {
+    LaunchedEffect(session, refreshKey, localRevision) {
         if (!supported || refreshKey) return@LaunchedEffect
         liked = null
         busy = true
@@ -57,7 +60,8 @@ internal fun DesktopPlayerFavorite(track: MusicTrack, scale: Float, refreshKey: 
             scope.launch {
                 try {
                     val desired = !(liked ?: read())
-                    if (neteaseId != null) NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie() }).setSongLiked(neteaseId, desired)
+                    if (appLocal) withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.set(track, desired) }
+                    else if (neteaseId != null) NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie() }).setSongLiked(neteaseId, desired)
                     else requireNotNull(writer).setFavorite(track, desired)
                     liked = desired
                 } catch (cancelled: CancellationException) { throw cancelled }

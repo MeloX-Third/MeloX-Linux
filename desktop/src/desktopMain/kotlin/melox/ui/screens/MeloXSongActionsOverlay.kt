@@ -118,7 +118,9 @@ private fun SongActionsContent(
     val playlistSync = provider as? PlaylistSyncCapability
     val favoriteReader = provider as? FavoriteStateCapability
     val favoriteWriter = provider as? FavoriteCapability
-    val canFavorite = neteaseId != null || (favoriteReader != null && favoriteWriter != null)
+    val localRevision by melox.music.provider.MeloXUnifiedFavorites.revision.collectAsState()
+    val appLocal = track?.id?.source == MusicSource.Local && remember(localRevision) { runCatching { melox.music.provider.MeloXUnifiedFavorites.enabled() }.getOrDefault(false) }
+    val canFavorite = appLocal || neteaseId != null || (favoriteReader != null && favoriteWriter != null)
     var page by remember { mutableStateOf(SongActionPage.Main) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -171,7 +173,7 @@ private fun SongActionsContent(
         favoriteLoading = true
         favoriteError = null
         try {
-            liked = if (neteaseId != null) {
+            liked = if (appLocal) withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.contains(requireNotNull(track)) } else if (neteaseId != null) {
                 val profile = account.accountProfile()
                 withContext(Dispatchers.IO) { neteaseId in library.likedSongIdsBlocking(profile.userId) }
             } else requireNotNull(favoriteReader).isFavorite(requireNotNull(track))
@@ -179,7 +181,7 @@ private fun SongActionsContent(
         catch (failure: Exception) { favoriteError = failure.message ?: "喜爱状态读取失败" }
         finally { favoriteLoading = false }
     }
-    LaunchedEffect(neteaseId, track?.id) { loadFavorite() }
+    LaunchedEffect(neteaseId, track?.id, localRevision) { loadFavorite() }
 
     fun loadPlaylists(append: Boolean = false) = launchOperation("歌单读取失败") {
         if (neteaseId != null) {
@@ -309,7 +311,8 @@ private fun SongActionsContent(
                                 if (liked == null) scope.launch { loadFavorite() }
                                 else launchOperation("喜爱失败") {
                                     val desired = liked != true
-                                    if (neteaseId != null) ops.setSongLiked(neteaseId, desired)
+                                    if (appLocal) withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.set(requireNotNull(track), desired) }
+                                    else if (neteaseId != null) ops.setSongLiked(neteaseId, desired)
                                     else requireNotNull(favoriteWriter).setFavorite(requireNotNull(track), desired)
                                     liked = desired
                                 }
