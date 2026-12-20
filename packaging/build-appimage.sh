@@ -28,7 +28,26 @@ except (OSError, ValueError) as e:
 PYICON
 if [[ "${1:-}" == "--check-desktop-assets" ]]; then exit 0; fi
 
-./gradlew :desktop:packageAppImage --no-daemon
+# An optional offline path must never download a Gradle bootstrap, appimagetool or an AppImage runtime.
+# These tools may be paths containing spaces. Leave the original online/no-argument workflow unchanged.
+offline=false
+gradle_cmd="$ROOT/gradlew"
+gradle_args=()
+runtime_args=()
+case "${1:-}" in
+  '') ;;
+  --offline)
+    offline=true
+    gradle_cmd="${MELOX_GRADLE:-}"
+    [[ -n "$gradle_cmd" && -x "$gradle_cmd" && ! -d "$gradle_cmd" ]] || { echo "Offline build requires an installed MELOX_GRADLE executable (same version as gradle-wrapper.properties)" >&2; exit 2; }
+    [[ -n "${APPIMAGETOOL:-}" && -x "$APPIMAGETOOL" && ! -d "$APPIMAGETOOL" ]] || { echo "Offline build requires a local APPIMAGETOOL executable" >&2; exit 2; }
+    [[ -n "${APPIMAGE_RUNTIME:-}" && -s "$APPIMAGE_RUNTIME" && -f "$APPIMAGE_RUNTIME" ]] || { echo "Offline build requires a local APPIMAGE_RUNTIME" >&2; exit 2; }
+    runtime_args=(--runtime-file "$(readlink -f "$APPIMAGE_RUNTIME")")
+    gradle_args+=(--offline)
+    ;;
+  *) echo "Usage: $0 [--offline|--check-decoder|--check-desktop-assets]" >&2; exit 2 ;;
+esac
+"$gradle_cmd" :desktop:packageAppImage --no-daemon "${gradle_args[@]}"
 
 APP="$ROOT/desktop/build/compose/binaries/main/app/MeloX"
 if [[ ! -x "$APP/bin/MeloX" ]]; then
@@ -52,6 +71,7 @@ python3 "$ROOT/tools/verify_linux_decoder.py" --root "$ROOT" --artifact "$APPDIR
 cp "$ROOT/packaging/AppRun" "$APPDIR/AppRun"
 cp "$ROOT/packaging/melox.desktop" "$APPDIR/melox.desktop"
 cp "$icon" "$APPDIR/melox.png"
+ln -s melox.png "$APPDIR/.DirIcon"
 chmod +x "$APPDIR/AppRun"
 
 TOOL="${APPIMAGETOOL:-}"
@@ -63,6 +83,7 @@ if [[ -z "$TOOL" ]] && command -v appimagetool >/dev/null 2>&1; then
   TOOL="$(command -v appimagetool)"
 fi
 if [[ -z "$TOOL" ]]; then
+  if "$offline"; then echo "Local appimagetool not available for offline build" >&2; exit 2; fi
   TOOL_DIR="$ROOT/build/appimagetool"
   mkdir -p "$TOOL_DIR"
   TOOL="$TOOL_DIR/appimagetool-x86_64.AppImage"
@@ -75,6 +96,7 @@ if [[ -z "$TOOL" ]]; then
 fi
 
 # Extract appimagetool to avoid requiring FUSE just to run the packaging tool.
+TOOL=$(readlink -f "$TOOL")
 if [[ "$TOOL" == *.AppImage ]]; then
   TOOL_DIR="$ROOT/build/appimagetool-extracted"
   mkdir -p "$TOOL_DIR"
@@ -84,6 +106,6 @@ fi
 
 DEST="$ROOT/MeloX-Linux-x86_64.AppImage"
 rm -f "$DEST"
-ARCH=x86_64 "$TOOL" "$APPDIR" "$DEST"
+ARCH=x86_64 "$TOOL" "${runtime_args[@]}" "$APPDIR" "$DEST"
 chmod +x "$DEST"
 ls -lh "$DEST"

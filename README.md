@@ -82,6 +82,8 @@ git lfs pull
 
 启动器图标默认来自仓库内与欢迎页一致的桌面品牌图，不需要开发者的本机路径。若要换图，可将 `MELOX_ICON` 指向可读的方形 PNG；`./packaging/build-appimage.sh --check-desktop-assets` 可离线检查图标和解码器后退出。
 
+离线打包可传 `--offline`：预先准备与 Gradle Wrapper 相同版本的 `MELOX_GRADLE`、本地 `APPIMAGETOOL` 和 `APPIMAGE_RUNTIME`，以及已缓存的 Gradle 依赖与已还原的 Git LFS 解码器。离线模式不会回退到下载打包工具。
+
 构建 AppImage：
 
 ```bash
