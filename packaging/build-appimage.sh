@@ -11,6 +11,23 @@ cd "$ROOT"
 python3 "$ROOT/tools/verify_linux_decoder.py" --root "$ROOT"
 if [[ "${1:-}" == "--check-decoder" ]]; then exit 0; fi
 
+icon="${MELOX_ICON:-$ROOT/desktop/src/main/resources/branding/melox-windows.png}"
+# This is the existing desktop brand used by MeloX's welcome screen, independent of the install user's home.
+# An explicit override must also be a readable square PNG, because melox.desktop requests Icon=melox.
+python3 - "$icon" <<'PYICON'
+from pathlib import Path
+import struct, sys
+p = Path(sys.argv[1])
+try:
+    with p.open('rb') as f: h = f.read(33)
+    if len(h) != 33 or h[:8] != b'\x89PNG\r\n\x1a\n' or h[12:16] != b'IHDR': raise ValueError('not a PNG')
+    width, height = struct.unpack('>II', h[16:24])
+    if not (width == height and width > 0): raise ValueError('icon must be a square PNG')
+except (OSError, ValueError) as e:
+    sys.exit('Cannot stage desktop icon: ' + str(e))
+PYICON
+if [[ "${1:-}" == "--check-desktop-assets" ]]; then exit 0; fi
+
 ./gradlew :desktop:packageAppImage --no-daemon
 
 APP="$ROOT/desktop/build/compose/binaries/main/app/MeloX"
@@ -34,10 +51,7 @@ cp -a "$APP" "$APPDIR/usr/MeloX"
 python3 "$ROOT/tools/verify_linux_decoder.py" --root "$ROOT" --artifact "$APPDIR/usr/MeloX"
 cp "$ROOT/packaging/AppRun" "$APPDIR/AppRun"
 cp "$ROOT/packaging/melox.desktop" "$APPDIR/melox.desktop"
-ICON="${MELOX_ICON:-/home/lladlam/项目/MeloX-Android/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png}"
-if [[ -f "$ICON" ]]; then
-  cp "$ICON" "$APPDIR/melox.png"
-fi
+cp "$icon" "$APPDIR/melox.png"
 chmod +x "$APPDIR/AppRun"
 
 TOOL="${APPIMAGETOOL:-}"
