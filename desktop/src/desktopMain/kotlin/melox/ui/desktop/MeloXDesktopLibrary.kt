@@ -149,6 +149,9 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
         catch (failure: Exception) { error = failure.message ?: desktopString("ui.error.unknown") }
         finally { loading = false }
     }
+    melox.ui.navigation.MeloXBackHandler(LocalSonifyDedicatedLibraryPage.current && (playlist != null || podcast != null)) {
+        if (playlist != null) playlist = null else podcast = null
+    }
     when {
         section == "Cloud" -> MeloXDesktopCloud(onLogin)
         section == "Downloads" -> MeloXDesktopDownloads()

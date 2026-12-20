@@ -59,7 +59,10 @@ internal fun MeloXProviderLibraryScreen(source: MusicSource, requestedPage: Stri
 private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, onLogin: () -> Unit) {
     val provider = remember(source) { MeloXMusicProviders.create().require(source) }
     val pages = MeloXContentLayout.libraryPages(source)
-    var section by remember(source) { mutableStateOf(MeloXContentLayout.initialLibraryPage(source)) }
+    val dedicatedPage = melox.ui.desktop.LocalSonifyDedicatedLibraryPage.current
+    var section by remember(source, dedicatedPage) {
+        mutableStateOf(requestedPage?.takeIf { dedicatedPage && it in pages } ?: (MeloXContentLayout.initialLibraryPage(source)))
+    }
     LaunchedEffect(source, requestedPage) { requestedPage?.takeIf { it in pages }?.let { section = it } }
     LaunchedEffect(source, section) { MeloXContentLayout.rememberLibraryPage(source, section) }
     var entries by remember(source, section) { mutableStateOf<List<ProviderLibraryEntry>>(emptyList()) }
@@ -140,13 +143,13 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
                 if (section == "Playlists" && writer != null && loggedIn) TextButton(
                     openCreate, Modifier.testTag("provider-library-create")) { Text(createLabel("ui.playlists.create.title", "新建歌单")) }
             })
-            MeloXProviderLibraryPicker(section, { section = it }, pages.map { value ->
+            if (!dedicatedPage) MeloXProviderLibraryPicker(section, { section = it }, pages.map { value ->
                 value to when (value) { "Albums" -> "专辑"; "Artists" -> "歌手"; "Songs" -> "歌曲"; else -> "歌单" }
             }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().then(if (desktop) Modifier.desktopPromotedDragScroll(scroll) else Modifier), state = scroll,
             contentPadding = PaddingValues(horizontal = if (desktop) 34.dp else 0.dp, vertical = if (desktop) 28.dp else 0.dp),
-            verticalArrangement = Arrangement.spacedBy(if (desktop && section != "Songs") 18.dp else if (desktop) 2.dp else 0.dp)) {
+            verticalArrangement = Arrangement.spacedBy(if (desktop && !dedicatedPage && section != "Songs") 18.dp else if (desktop) 2.dp else 0.dp)) {
             if (desktop) item("title") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -169,7 +172,7 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
             if (!loading && loggedIn && entries.isEmpty() && tracks.isEmpty() && error == null) item("empty") {
                 Text("${source.displayName} 暂无$title", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("provider-library-empty"))
             }
-            if (desktop && entries.isNotEmpty()) item("grid") {
+            if (desktop && !dedicatedPage && entries.isNotEmpty()) item("grid") {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = ((maxWidth.value + 20) / 165).toInt().coerceAtLeast(1)
                     val width = ((maxWidth.value - (columns - 1) * 20) / columns).coerceAtMost(205f).dp

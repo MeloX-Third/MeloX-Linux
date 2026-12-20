@@ -44,6 +44,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,6 +117,17 @@ fun LibraryScreen(
     navState: MeloXNavState? = null,
     requestedPage: String? = null,
 ) {
+    val appearance by melox.settings.DesktopPageAppearancePreference.current.collectAsState()
+    if (appearance == melox.settings.DesktopPageAppearance.Sonify) {
+        SonifyLibrarySourceContent(navState, requestedPage)
+        return
+    }
+    LibrarySourceContent(navState, requestedPage)
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun LibrarySourceContent(navState: MeloXNavState?, requestedPage: String?) {
     val requestedSource = MusicProviderSelectionStore.selectedSource()
     val openSourceLogin: () -> Unit = {
         melox.ui.navigation.MeloXLoginRequestBus.request(requestedSource)
@@ -1026,4 +1038,45 @@ internal fun MeloXActionIcon(
         modifier = modifier,
         color = color.copy(alpha = if (enabled) color.alpha else color.alpha * 0.38f),
     )
+}
+
+
+@Composable
+private fun SonifyLibrarySourceContent(navState: MeloXNavState?, requestedPage: String?) {
+    val selectionRevision by MusicProviderSelectionStore.revision.collectAsState()
+    val source = remember(selectionRevision) { MusicProviderSelectionStore.selectedSource() }
+    val registry = remember { MeloXMusicProviders.create() }
+    val provider = remember(source) { registry.get(source) }
+    val sourceLabel = source.displayName
+    val generation = 0L
+    val accountEpoch = when (source) {
+        MusicSource.Netease -> NeteaseSessionStore.revision.collectAsState().value
+        MusicSource.Spotify -> melox.provider.spotify.SpotifySessionStore.revision.collectAsState().value
+        MusicSource.YouTubeMusic -> melox.provider.youtubemusic.YouTubeSessionStore.revision.collectAsState().value
+        MusicSource.Jellyfin -> melox.provider.jellyfin.JellyfinSessionStore.revision.collectAsState().value
+        else -> 0L
+    }
+    val unified = false
+    val scopeIdentity = source
+    val available = MeloXContentLayout.libraryPages(source)
+    val openLogin: () -> Unit = {
+        source?.let { melox.ui.navigation.MeloXLoginRequestBus.request(it) }
+        if (source != null) navState?.navigateTo(melox.ui.navigation.Route.Login)
+    }
+    val playlist = source != MusicSource.Local && "Playlists" in available && provider is UserLibraryCapability
+    val albums = "Albums" in available && provider is melox.music.provider.LibraryCollectionCapability
+    val artists = "Artists" in available && provider is melox.music.provider.LibraryCollectionCapability
+    key(scopeIdentity) {
+        melox.ui.desktop.DesktopSonifyLibrary(source, sourceLabel, requestedPage, generation to accountEpoch, playlist, albums, artists, unified, openLogin) { page, _ ->
+            when (page) {
+                melox.ui.desktop.SonifyLibraryPage.LocalSongs -> MeloXProviderLibraryScreen(MusicSource.Local, "Songs") {}
+                melox.ui.desktop.SonifyLibraryPage.LocalPlaylists -> MeloXProviderLibraryScreen(MusicSource.Local, "Playlists") {}
+                melox.ui.desktop.SonifyLibraryPage.Downloads -> melox.ui.desktop.MeloXDesktopDownloads()
+                else -> page.shortcut?.let { shortcut ->
+                    if (source == MusicSource.Netease) melox.ui.desktop.MeloXDesktopLibrary(shortcut, openLogin)
+                    else LibrarySourceContent(navState, shortcut)
+                }
+            }
+        }
+    }
 }

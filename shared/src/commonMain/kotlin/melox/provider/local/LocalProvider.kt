@@ -139,6 +139,14 @@ class LocalProvider(
         listOfNotNull(recognizedTitle, recognizedArtist, recognizedAlbum, title, artist, album, displayName)
             .any { it.contains(query, ignoreCase = true) }
 
+    /** A single stable snapshot of the existing user-imported index, never a new directory or network scan. */
+    suspend fun indexedLibraryTracks(favoritesOnly: Boolean = false): List<MusicTrack> = withContext(Dispatchers.IO) {
+        repository.tracksForCatalogSearch().asSequence()
+            .filter { !favoritesOnly || it.isFavorite }
+            .map { record -> coroutineContext.ensureActive(); musicTrack(record) }
+            .toList()
+    }
+
     override suspend fun isFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
         require(track.id.source == source) { "只能读取本地曲目喜爱状态" }
         requireNotNull(repository.track(track.id.value)) { "本地文件未收录" }.isFavorite
