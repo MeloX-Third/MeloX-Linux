@@ -135,8 +135,12 @@ internal fun UnifiedFavoritesDetail(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    val focusLibraryBack = melox.ui.desktop.LocalSonifyLibraryBackFocus.current
     fun mutate(action: () -> Unit) {
         if (busy) return
+        // The focused row action is about to be disabled/replaced by the new
+        // index revision. Move focus inside this page, not to a native/global hook.
+        focusLibraryBack?.invoke()
         busy = true
         scope.launch {
             try { withContext(Dispatchers.IO) { action() } }

@@ -31,8 +31,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -62,6 +66,10 @@ import melox.ui.navigation.MeloXDetailOverlay
 
 /** The focused child keeps its real controls and data; omit its alternative tab picker. */
 internal val LocalSonifyDedicatedLibraryPage = staticCompositionLocalOf { false }
+
+// Only the current Sonify library page owns this focus handoff. The native
+// window, its menu/dialog key handlers and the application Back dispatcher stay unchanged.
+internal val LocalSonifyLibraryBackFocus = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** Sonify's section/54 dp row structure, above ordinary desktop playback & provider destinations. */
 @Composable
@@ -107,7 +115,11 @@ internal fun DesktopSonifyLibrary(
     LaunchedEffect(requestedPage) { active = sonifyLibraryShortcut(requestedPage, source, available) }
     LaunchedEffect(available) { if (active != null && active !in available) active = null }
     // The active legacy detail/dialog owns Back before this enclosing library navigation.
-    val back: () -> Unit = { active = null }
+    val back: () -> Unit = {
+        active = null
+        // The departing Back button will be disposed by the page deck.
+        runCatching { melox.ui.navigation.MeloXRootFocus.requester?.requestFocus() }
+    }
     MeloXBackHandler(active != null, priority = -5, onBack = back)
     val pages = rememberSaveableStateHolder()
     melox.ui.navigation.DesktopSonifyPageDeck(target = active, modifier = Modifier.fillMaxSize().testTag("sonify-library"),
@@ -117,9 +129,22 @@ internal fun DesktopSonifyLibrary(
                 if (page == null) {
                     SonifyLibraryHub(sections, sourceLabel, onOpen = { active = it })
                 } else {
+                    val backFocus = remember { FocusRequester() }
+                    val window = LocalWindowInfo.current
+                    val focusBack: () -> Unit = {
+                        if (active == page && window.isWindowFocused) {
+                            runCatching { backFocus.requestFocus() }
+                        }
+                    }
+                    // The outgoing hub row is disposed by AnimatedContent. Give its
+                    // keyboard destination a real control before that can drop focus.
+                    LaunchedEffect(page) {
+                        withFrameNanos { }
+                        focusBack()
+                    }
                     Column(Modifier.fillMaxSize().testTag("sonify-library-page:${page.name}")) {
                         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(back, Modifier.testTag("sonify-library-back")) {
+                            TextButton(back, Modifier.focusRequester(backFocus).testTag("sonify-library-back")) {
                                 MeloXSymbolIcon(MeloXSymbol.ChevronLeft, size = 16)
                                 Spacer(Modifier.width(6.dp))
                                 Text(sonifyText("library"))
@@ -127,7 +152,10 @@ internal fun DesktopSonifyLibrary(
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             key(contentEpoch.takeUnless { page.name.startsWith("Local") || page == SonifyLibraryPage.Downloads }) {
-                              CompositionLocalProvider(LocalSonifyDedicatedLibraryPage provides true) {
+                              CompositionLocalProvider(
+                                  LocalSonifyDedicatedLibraryPage provides true,
+                                  LocalSonifyLibraryBackFocus provides focusBack,
+                              ) {
                                 when (page) {
                                     SonifyLibraryPage.LocalAlbums, SonifyLibraryPage.LocalArtists, SonifyLibraryPage.LocalFavorites ->
                                         SonifyIndexedLocalPage(page)
