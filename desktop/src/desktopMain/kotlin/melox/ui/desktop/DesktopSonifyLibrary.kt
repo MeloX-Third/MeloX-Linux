@@ -51,7 +51,6 @@ import melox.model.SearchSong
 import melox.music.model.MusicSource
 import melox.music.model.MusicTrack
 import melox.music.provider.MeloXMusicProviders
-import melox.playback.ProviderPlaybackCommands
 import melox.provider.local.LocalProvider
 import melox.settings.MeloXAppLanguage
 import melox.settings.MeloXContentLayout
@@ -176,12 +175,12 @@ private fun SonifyLibraryHub(
 }
 
 @Composable
-private fun SonifyLibraryDivider() {
+internal fun SonifyLibraryDivider() {
     HorizontalDivider(Modifier.padding(start = 54.dp, end = 21.dp), color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable
-private fun SonifyLibraryRow(title: String, subtitle: String, symbol: MeloXSymbol, tag: String, disclose: Boolean, open: () -> Unit) {
+internal fun SonifyLibraryRow(title: String, subtitle: String, symbol: MeloXSymbol, tag: String, disclose: Boolean, open: () -> Unit) {
     val red = if (MaterialTheme.colorScheme.background.luminance() < .4f) Color(0xFFFF6672) else Color(0xFFC92D43)
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag(tag).clickable(role = Role.Button, onClick = open)
         .padding(start = 18.dp, end = 21.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -243,7 +242,9 @@ private fun SonifyIndexedLocalPage(page: SonifyLibraryPage) {
                     }
                 }
                 MeloXDetailOverlay(group, { group = null }) { item ->
-                    SonifyLocalSongs(item.title, item.tracks, empty = sonifyText("no_tags"), onBack = { group = null })
+                    key(item.key) {
+                        SonifyLocalSongs(item.title, item.tracks, empty = sonifyText("no_tags"), onBack = { group = null })
+                    }
                 }
             }
         }
@@ -251,28 +252,7 @@ private fun SonifyIndexedLocalPage(page: SonifyLibraryPage) {
 }
 
 @Composable
-private fun SonifyLocalSongs(title: String, tracks: List<MusicTrack>, empty: String,
-                            onBack: (() -> Unit)? = null, onRefresh: (() -> Unit)? = null) {
-    val playable = remember(tracks) { tracks.filter { it.id.source == MusicSource.Local }.distinctBy { it.id } }
-    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("sonify-local-tracks"),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 150.dp)) {
-        item("title") {
-            SonifyLibraryTitle(title, onBack, onRefresh,
-                playable.firstOrNull()?.let { track -> { ProviderPlaybackCommands.playQueue(playable, track.id) } })
-        }
-        if (playable.isEmpty()) item("empty") { Text(empty, Modifier.padding(18.dp)) }
-        itemsIndexed(playable, key = { _, track -> track.id.value }) { index, track ->
-            SonifyLibraryRow(track.title, track.artists.joinToString(" / ") { it.name },
-                MeloXSymbol.MusicNote, "sonify-local-track:$index", disclose = false) {
-                ProviderPlaybackCommands.playQueue(playable, track.id)
-            }
-            SonifyLibraryDivider()
-        }
-    }
-}
-
-@Composable
-private fun SonifyLibraryTitle(title: String, onBack: (() -> Unit)? = null, onRefresh: (() -> Unit)? = null,
+internal fun SonifyLibraryTitle(title: String, onBack: (() -> Unit)? = null, onRefresh: (() -> Unit)? = null,
                               onPlay: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 10.dp)) {
         if (onBack != null) TextButton(onBack, Modifier.testTag("sonify-local-category-back")) { Text(sonifyText("back")) }
@@ -336,7 +316,7 @@ private fun SonifyLibraryPage.symbol(): MeloXSymbol = when (this) {
     else -> MeloXSymbol.MusicNote
 }
 
-private fun sonifyText(key: String): String {
+internal fun sonifyText(key: String): String {
     val locale = MeloXAppLanguage.locale
     val index = when {
         locale.language == "zh" && (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) -> 2
@@ -349,6 +329,16 @@ private fun sonifyText(key: String): String {
 }
 
 private val sonifyLabels = mapOf(
+    "song_search" to listOf("Search songs", "搜索歌曲", "搜尋歌曲", "曲を検索", "Şarkı ara"),
+    "clear_search" to listOf("Clear", "清除", "清除", "クリア", "Temizle"),
+    "song_no_matches" to listOf("No matching songs.", "没有匹配的歌曲。", "沒有符合的歌曲。", "該当する曲がありません。", "Eşleşen şarkı yok."),
+    "sort_default" to listOf("Default order", "默认排序", "預設排序", "標準順", "Varsayılan sıra"),
+    "sort_name" to listOf("Song name", "按歌名", "按歌名", "曲名", "Şarkı adı"),
+    "sort_artist" to listOf("Artist", "按艺人", "按藝人", "アーティスト", "Sanatçı"),
+    "sort_duration" to listOf("Duration", "按时长", "按時長", "長さ", "Süre"),
+    "sort_asc" to listOf("Ascending", "正序", "正序", "昇順", "Artan"),
+    "sort_desc" to listOf("Descending", "倒序", "倒序", "降順", "Azalan"),
+    "play_shuffle" to listOf("Shuffle", "随机播放", "隨機播放", "シャッフル", "Karıştır"),
     "library" to listOf("Library", "音乐库", "音樂庫", "ライブラリ", "Arşiv"),
     "melox" to listOf("MeloX", "弥乐", "彌樂", "MeloX", "MeloX"),
     "online" to listOf("Online music", "在线音乐", "線上音樂", "オンライン音楽", "Çevrimiçi müzik"),
