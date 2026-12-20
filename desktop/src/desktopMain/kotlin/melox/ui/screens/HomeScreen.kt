@@ -103,6 +103,11 @@ fun HomeScreen(
     onOpenPlaylist: (melox.library.NeteasePlaylistSummary) -> Unit = {},
     onOpenProviderPlaylist: (MusicPlaylistSummary) -> Unit = {},
 ) {
+    if (source == MusicSource.Local) {
+        DesktopSonifyHome(MusicSource.Local.storageValue, MusicSource.Local.displayName, emptyList(), emptyList(),
+            loading = false, failed = false, poolScope = SonifyPoolScope(MusicSource.Local, 0), onRetry = {})
+        return
+    }
     if (source == MusicSource.Netease) {
         NeteaseHome(onOpenTool, onOpenPlaylist)
     } else {

@@ -79,7 +79,7 @@ internal fun DesktopSonifyHome(
                 LocalProvider().aggregationTracks(page = 1, pageSize = 1_000).items
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            localSnapshot = loaded
+            localSnapshot = if (poolScope?.source == MusicSource.Local) loaded.map { it.copy(artworkUrl = null) } else loaded
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -116,7 +116,25 @@ internal fun DesktopSonifyHome(
     LaunchedEffect(poolScope, eligible, queueIds, catalogueReady) {
         selectedIds = desktopSonifyPool.update(poolScope, eligible.keys, eligible.keys.take(512), queueIds, indexReady = catalogueReady)
     }
-    val recommendations = if (poolScope == null || eligible.isEmpty()) freshRecommendations else selectedIds.mapNotNull(eligible::get)
+    val normalRecommendations = if (poolScope == null || eligible.isEmpty()) freshRecommendations else selectedIds.mapNotNull(eligible::get)
+    val recommendationStore = melox.recommendation.LocalRecommendationStore
+    val revision by recommendationStore.personalizationRevision.collectAsState()
+    val consent = remember(poolScope, revision) {
+        if (poolScope?.source == MusicSource.Local) recommendationStore.playbackConsent() else null
+    }
+    var personalized by remember(consent, local) { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    LaunchedEffect(consent, revision, local) {
+        if (consent != null && local.isNotEmpty()) {
+            val ranked = withContext(Dispatchers.IO) {
+                melox.recommendation.localPlaybackRanking(local, recommendationStore.localPlaybackTallies(consent))
+            }
+            if (recommendationStore.isCurrentPersonalization(consent)) personalized = ranked
+        }
+    }
+    val personalizedCardsReady = consent != null && personalized.isNotEmpty()
+    val recommendations = if (personalizedCardsReady) {
+        (personalized + normalRecommendations).distinctBy { it.id }.take(5)
+    } else normalRecommendations
     val nonEmptyShelves = shelves.filter { it.cards.isNotEmpty() }
     val fixturePlay = LocalSonifyFixturePlay.current
     val reduceMotion = melox.settings.MeloXSettingsRuntime.reduceMotion
@@ -138,13 +156,17 @@ internal fun DesktopSonifyHome(
                 item("recommendations") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(pinnedString("desktop_sonify_home_recommendations"), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MeloXColors.pageOnBackground())
-                        key(sourceKey) {
+                        // Changing from fallback to the first personal result should show card 1,
+                        // not anchor the previous fallback card at its new (possibly off-page) index.
+                        key(sourceKey, personalizedCardsReady) {
                             val pager = rememberPagerState { recommendations.size }
                             SonifyHomePages(pager, "sonify-recommendations", reduceMotion, PageSize.Fixed(heroWidth),
                                 trailingSpace = heroTail,
                                 pageKey = { recommendations[it].id }) { index ->
                                 val track = recommendations[index]
-                                SonifyCard(SonifyHomeCard(track.title, track.artists.joinToString(" / ") { it.name }, track.artworkUrl, album = track.album?.name) {
+                                SonifyCard(SonifyHomeCard(track.title, track.artists.joinToString(" / ") { it.name }, track.artworkUrl, album = track.album?.name) onCard@{
+                                    if (poolScope?.source == MusicSource.Local &&
+                                        (consent == null || !recommendationStore.isCurrentPersonalization(consent))) return@onCard
                                     if (fixturePlay != null) fixturePlay(track)
                                     else melox.playback.ProviderPlaybackCommands.playQueue(recommendations, track.id)
                                 }, Modifier.width(heroWidth).testTag("sonify-home-recommendation"), hero = true)

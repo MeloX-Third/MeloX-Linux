@@ -15,7 +15,9 @@ object MeloXContentLayout {
         val order = if (source == MusicSource.Bilibili) listOf("Library", "Settings") else MeloXSettingsRuntime.tabOrder
         return order.filter { page ->
             when (page) {
-                "Home" -> source in feedSources && MeloXSettingsRuntime.homeTabEnabled
+                "Home" -> MeloXSettingsRuntime.homeTabEnabled && (source in feedSources ||
+                    (source == MusicSource.Local && DesktopPageAppearancePreference.current.value == DesktopPageAppearance.Sonify &&
+                        melox.recommendation.LocalRecommendationStore.localHomePersonalizationAllowed()))
                 "Explore" -> source in feedSources && MeloXSettingsRuntime.exploreTabEnabled
                 "Library" -> MeloXSettingsRuntime.libraryTabEnabled
                 "Podcasts" -> source == MusicSource.Netease && MeloXSettingsRuntime.podcastsEnabled && MeloXSettingsRuntime.podcastsTabPlacement

@@ -51,6 +51,8 @@ class NeteaseSessionStore(
             val account = withContext(Dispatchers.IO) { accountLoader(normalized) }
             if (mutableRevision.value != requestedRevision) throw CancellationException("Account changed during login")
             if (persist) {
+                melox.recommendation.LocalRecommendationStore.clearPersonalization()
+                melox.recommendation.LocalRecommendationEngine.stop()
                 preferences.putString(KEY_COOKIE, normalized)
                 cookie = normalized
                 profile = account
@@ -97,6 +99,8 @@ class NeteaseSessionStore(
     }
 
     fun clear() {
+        melox.recommendation.LocalRecommendationStore.clearPersonalization()
+        melox.recommendation.LocalRecommendationEngine.stop()
         preferences.remove(KEY_COOKIE)
         cookie = ""
         profile = null

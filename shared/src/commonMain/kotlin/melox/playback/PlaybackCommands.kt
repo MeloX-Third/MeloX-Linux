@@ -455,6 +455,24 @@ class MeloXDesktopPlayer internal constructor(
     private val _repeatMode = MutableStateFlow(PlaybackCommands.REPEAT_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
 
+    private val personalizationEvents = kotlinx.coroutines.channels.Channel<melox.recommendation.LocalPlaybackSignal>(32)
+    private val personalizationSignals = melox.recommendation.LocalPlaybackSignalWindow { personalizationEvents.trySend(it) }
+
+    private fun observeLocalPersonalization(skip: Boolean = false) {
+        val consent = melox.recommendation.LocalRecommendationStore.playbackConsent()
+        val entry = items.getOrNull(currentMediaItemIndex)
+        if (consent == null || entry == null || deferredRestore || playingEntryId != entry.entryId) {
+            personalizationSignals.sample(null, null, null, 0L, 0L, false)
+            return
+        }
+        val selected = AudioPlayer.currentTrack.value
+        val owns = selected != null && classicQueueIndex(listOf(entry.song), 0, selected) == 0
+        val actual = selected.takeIf { owns }
+        if (skip) personalizationSignals.skip(consent, entry.entryId, actual)
+        else personalizationSignals.sample(consent, entry.entryId, actual, AudioPlayer.getCurrentPositionMs(),
+            AudioPlayer.getDurationMs(), AudioPlayer.state.value.isPlaying)
+    }
+
     private val _shuffleEnabled = MutableStateFlow(MeloXPlaybackModePreferences.shuffle())
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
@@ -463,6 +481,11 @@ class MeloXDesktopPlayer internal constructor(
 
     init {
         AudioPlayer.setVolume(volume)
+        scope.launch(Dispatchers.IO) {
+            for (signal in personalizationEvents) {
+                runCatching { melox.recommendation.LocalRecommendationStore.recordLocalPlayback(signal) }
+            }
+        }
         positionJob = scope.launch {
             while (isActive) {
                 delay(2_000)
@@ -480,7 +503,10 @@ class MeloXDesktopPlayer internal constructor(
         maintenanceJob = scope.launch {
             while (isActive) {
                 delay(1_000)
-                if (PlaybackCommands.playerController() == this@MeloXDesktopPlayer) maintainAutoMix()
+                if (PlaybackCommands.playerController() == this@MeloXDesktopPlayer) {
+                    observeLocalPersonalization()
+                    maintainAutoMix()
+                }
                 if (currentMediaItemIndex == items.lastIndex && items.isNotEmpty()) {
                     val duration = AudioPlayer.getDurationMs()
                     val preloadMs = if (MeloXPlaybackModeRuntime.autoMixEnabled) {
@@ -908,6 +934,8 @@ class MeloXDesktopPlayer internal constructor(
 
     fun release() {
         val active = PlaybackCommands.playerController() == this
+        if (active) melox.recommendation.LocalRecommendationStore.fencePlaybackCallbacks()
+        personalizationEvents.cancel()
         if (active) persistSnapshot()
         generation += 1
         resolveJob?.cancel()
@@ -953,6 +981,7 @@ class MeloXDesktopPlayer internal constructor(
             _repeatMode.value == PlaybackCommands.REPEAT_ALL -> 0
             else -> return
         }
+        observeLocalPersonalization(skip = true)
         val incomingPosition = AudioPlayer.incomingMixPosition()
         // Install the heard position before prepare can resolve/start the new
         // track. A second seek after selection races fast/inline resolution,

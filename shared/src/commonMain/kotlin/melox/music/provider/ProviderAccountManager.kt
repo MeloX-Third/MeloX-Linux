@@ -40,6 +40,10 @@ class ProviderAccountManager(
     fun allStates(): List<AccountState> = MusicSource.entries.map(::state)
 
     fun logout(source: MusicSource) {
+        if (source != MusicSource.Local && source != MusicSource.Netease) {
+            melox.recommendation.LocalRecommendationStore.clearPersonalization()
+            melox.recommendation.LocalRecommendationEngine.stop()
+        }
         when (source) {
             MusicSource.Netease -> (neteaseSessionStore ?: NeteaseSessionStore()).clear()
             MusicSource.QQMusic -> QQMusicSessionStore.clear(clearWebCookies = true)

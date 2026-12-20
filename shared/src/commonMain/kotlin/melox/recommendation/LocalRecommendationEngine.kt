@@ -29,39 +29,40 @@ object LocalRecommendationEngine {
     }
 
     fun start() {
-        if (!LocalRecommendationStore.isAlgorithmEnabled()) return
+        val consent = LocalRecommendationStore.playbackConsent() ?: return
         job?.cancel()
         job = scope.launch {
-            val features = withContext(Dispatchers.IO) { LocalRecommendationStore.readFeatures() }
-            LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.QuickScoring, 0, features.size, message = "快速记录行为；不重建推荐歌单")
-            if (features.isEmpty()) {
-                LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.QuickScoring, 0, 0, message = "已记录行为，等待后台全量分析")
-                return@launch
-            }
-            LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.QuickScoring, features.size, features.size, message = "快速更新完成；请运行后台全量分析生成新推荐")
+            val features = withContext(Dispatchers.IO) { LocalRecommendationStore.personalizationInput(consent) } ?: return@launch
+            currentCoroutineContext().ensureActive()
+            LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(
+                LocalAnalysisStage.QuickScoring, features.size, features.size,
+                message = "快速更新完成；请运行后台全量分析生成新推荐"))
         }
         track(checkNotNull(job))
     }
 
     fun startFullAnalysis() {
-        if (!LocalRecommendationStore.isAlgorithmEnabled() || !LocalRecommendationStore.hasPersonalizationConsent()) return
+        val consent = LocalRecommendationStore.playbackConsent() ?: return
         job?.cancel()
         job = scope.launch {
-            val existing = withContext(Dispatchers.IO) { LocalRecommendationStore.readFeatures() }
-            LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.SyncPreparing, 0, 0, message = "准备本地聚合数据", isFullAnalysis = true)
+            val existing = withContext(Dispatchers.IO) { LocalRecommendationStore.personalizationInput(consent) } ?: return@launch
+            if (!LocalRecommendationStore.isCurrentPersonalization(consent)) return@launch
+            LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(LocalAnalysisStage.SyncPreparing, 0, 0, message = "准备本地聚合数据", isFullAnalysis = true))
             val trainingTracks = runCatching {
                 val registry = MeloXMusicProviders.create()
                 UnifiedMusicService(registry).collectAggregationTracks(MusicSource.entries.toSet(), pageSizePerProvider = 100).tracks
             }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+            currentCoroutineContext().ensureActive()
+            if (!LocalRecommendationStore.isCurrentPersonalization(consent)) return@launch
             val candidateTracks = runCatching {
                 val registry = MeloXMusicProviders.create()
                 UnifiedMusicService(registry).collectRecommendationCandidates(MusicSource.entries.toSet(), limitPerProvider = 30)
             }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
             currentCoroutineContext().ensureActive()
-            LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.Syncing, trainingTracks.size, trainingTracks.size + candidateTracks.size, message = "已采集 ${trainingTracks.size} 个训练来源和 ${candidateTracks.size} 个候选来源", isFullAnalysis = true)
+            LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(LocalAnalysisStage.Syncing, trainingTracks.size, trainingTracks.size + candidateTracks.size, message = "已采集 ${trainingTracks.size} 个训练来源和 ${candidateTracks.size} 个候选来源", isFullAnalysis = true))
             val trainingGroups = TrackAggregation.aggregate(trainingTracks)
             val candidateGroups = TrackAggregation.aggregate(candidateTracks)
-            LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.IdentityMerging, trainingGroups.size + candidateGroups.size, trainingTracks.size + candidateTracks.size, message = "已合并训练集与候选集歌曲身份", isFullAnalysis = true)
+            LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(LocalAnalysisStage.IdentityMerging, trainingGroups.size + candidateGroups.size, trainingTracks.size + candidateTracks.size, message = "已合并训练集与候选集歌曲身份", isFullAnalysis = true))
             val imported = trainingGroups.mapNotNull { group ->
                 val candidate = group.recommendation ?: return@mapNotNull null
                 val key = "${group.key.title}|${group.key.artist}|${group.key.version}"
@@ -80,22 +81,21 @@ object LocalRecommendationEngine {
                     qualityPreference = candidate.totalScore / 100f,
                 )
             }
-            withContext(Dispatchers.IO) {
-                LocalRecommendationStore.writeFeatures(imported)
-                LocalRecommendationStore.writeCandidateTracks(candidateGroups.mapNotNull { it.recommendation?.track })
-            }
+            if (!withContext(Dispatchers.IO) {
+                LocalRecommendationStore.storeTrainingSnapshot(consent, imported, candidateGroups.mapNotNull { it.recommendation?.track })
+            }) return@launch
             val trainingKeys = imported.mapTo(hashSetOf(), LocalTrackFeatures::trackKey)
             val positiveSamples = imported.filter { it.liked || it.completedCount > 0 || it.playCount > 0 }
             val trainingArtistWeights = trainArtistWeights(positiveSamples)
             val preference = trainPreferenceVector(positiveSamples)
             val features = imported
-            LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.RuleScoring, 0, features.size, message = "计算规则推荐", isFullAnalysis = true)
+            LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(LocalAnalysisStage.RuleScoring, 0, features.size, message = "计算规则推荐", isFullAnalysis = true))
             val rules = features.mapIndexed { index, item ->
-                LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.RuleScoring, index + 1, features.size, message = "计算规则推荐", isFullAnalysis = true)
+                LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(LocalAnalysisStage.RuleScoring, index + 1, features.size, message = "计算规则推荐", isFullAnalysis = true))
                 item to ruleScore(item)
             }
             val model = features.mapIndexed { index, item ->
-                LocalRecommendationStore.progress.value = LocalAnalysisProgress(LocalAnalysisStage.ModelScoring, index + 1, features.size, message = "运行本地轻量模型", isFullAnalysis = true)
+                LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(LocalAnalysisStage.ModelScoring, index + 1, features.size, message = "运行本地轻量模型", isFullAnalysis = true))
                 item to modelScore(item)
             }.toMap()
             val modelWeight = when {
@@ -129,17 +129,17 @@ object LocalRecommendationEngine {
                 val explore = ranked.drop(27).filter { it.score in 40f..70f }.shuffled().take(3)
                 (exploit + explore).distinctBy(LocalRecommendationItem::trackKey).take(30)
             })
-            withContext(Dispatchers.IO) {
-                LocalRecommendationStore.writeRecommendations(recommendations.take(100))
-                LocalRecommendationStore.writeModelMetadata(LocalModelMetadata(sampleCount = features.sumOf { it.playCount }, trackCount = features.size, trainedAtMs = System.currentTimeMillis()))
-            }
-            LocalRecommendationStore.progress.value = LocalAnalysisProgress(
+            if (!withContext(Dispatchers.IO) {
+                LocalRecommendationStore.storeAnalysisResults(consent, recommendations.take(100),
+                    LocalModelMetadata(sampleCount = features.sumOf { it.playCount }, trackCount = features.size, trainedAtMs = System.currentTimeMillis()))
+            }) return@launch
+            LocalRecommendationStore.publishPersonalizationProgress(consent, LocalAnalysisProgress(
                 LocalAnalysisStage.Completed,
                 features.size,
                 features.size,
                 message = if (recommendations.isEmpty()) "分析完成，但没有达到相似度阈值的候选歌曲" else "分析完成，生成 ${recommendations.size} 首相似推荐",
                 isFullAnalysis = true,
-            )
+            ))
         }
         track(checkNotNull(job))
     }
