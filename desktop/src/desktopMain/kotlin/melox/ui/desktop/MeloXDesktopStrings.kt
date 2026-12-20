@@ -64,7 +64,7 @@ internal fun desktopQualityTitle(quality: melox.audio.MusicQuality): String = de
     melox.audio.MusicQuality.Dolby -> "dolby"
 })
 
-/** Windows-only integration labels: no corresponding toggle exists in the macOS source. */
+/** Desktop integration labels. OS identifiers reflect this distribution, not the host running a test. */
 internal fun desktopPlatformString(key: String): String {
     val language = melox.settings.MeloXAppLanguage.locale.language
     val chinese = language == "zh"
@@ -87,7 +87,9 @@ internal fun desktopPlatformString(key: String): String {
         "download-paused-note" -> if (chinese) "已暂停，继续时从头下载" else "Paused · resumes from the start"
         "download-pause" -> if (chinese) "暂停" else "Pause"
         "download-resume" -> if (chinese) "继续下载" else "Resume"
-        "about_developer" -> if (chinese) "开发者：lladlam（MeloX Windows）" else "Developer: lladlam (MeloX Windows)"
+        "about_developer" -> melox.MeloXBuildConfig.DESKTOP_PLATFORM.projectName.let { project ->
+            if (chinese) "开发者：lladlam（$project）" else "Developer: lladlam ($project)"
+        }
         "about_copyright" -> if (chinese) "© %d lladlam。MeloX 是非官方第三方网易云音乐客户端。" else "© %d lladlam. MeloX is an unofficial third-party NetEase Cloud Music client."
         "avatar_initial" -> "M"
         "language_title" -> when (language) {
@@ -110,7 +112,9 @@ internal fun desktopPlatformString(key: String): String {
         "window_maximize" -> if (chinese) "最大化" else "Maximize"
         "window_restore" -> if (chinese) "还原" else "Restore"
         "window_close" -> if (chinese) "关闭" else "Close"
-        "unavailable" -> if (chinese) "此音乐源或当前 Windows 后端尚不支持" else "Not available for this source or Windows backend"
+        "unavailable" -> melox.MeloXBuildConfig.DESKTOP_PLATFORM.name.let { system ->
+            if (chinese) "此音乐源或当前 $system 后端尚不支持" else "Not available for this source or $system backend"
+        }
         "account_title" -> if (chinese) "账户" else "Account"
         "account_private_messages" -> if (chinese) "私信" else "Private Messages"
         "account_settings" -> if (chinese) "账户设置" else "Account Settings"
