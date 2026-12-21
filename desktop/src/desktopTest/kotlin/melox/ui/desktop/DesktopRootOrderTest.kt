@@ -2,6 +2,9 @@ package melox.ui.desktop
 
 import kotlin.test.*
 import melox.music.model.MusicSource
+import melox.platform.getPreferences
+import melox.settings.DesktopPageAppearance
+import melox.settings.DesktopPageAppearancePreference
 import melox.settings.MeloXContentLayout
 import melox.settings.MeloXSettingsPreferences
 import melox.settings.MeloXSettingsRuntime
@@ -22,53 +25,72 @@ class DesktopRootOrderTest {
             AppTab.Downloads,AppTab.Settings)).map{it.tab})
         assertTrue(desktopSidebarRootEntries(listOf(AppTab.Settings)).isEmpty()) // fixed footer remains available
     }
-    @Test fun explicitLaunchChoiceReplacesPriorRememberedRoot() {
-        val runtime=MeloXSettingsRuntime
-        val previousDefault=runtime.defaultTab
-        val previousLast=MeloXSettingsPreferences.string("general_last_tab",previousDefault)
-        val previousRemember=runtime.rememberLastTab
+    private inline fun withExactPreferences(vararg keys: String, block: () -> Unit) {
+        val saved = getPreferences("melox_app_settings")
+        val original = keys.associateWith { saved.getString(it, null) }
         try {
-            MeloXSettingsPreferences.setBoolean("general_remember_tab",true)
-            MeloXSettingsPreferences.setString("general_last_tab","Cloud")
-            assertEquals("Cloud",MeloXContentLayout.startupTab())
-            MeloXContentLayout.chooseStartupTab("Library")
-            assertEquals("Library",MeloXContentLayout.startupTab())
-            assertEquals("Library",MeloXSettingsPreferences.string("general_last_tab",""))
-            MeloXSettingsPreferences.setBoolean("general_remember_tab",false)
-            MeloXSettingsPreferences.setString("general_last_tab","Downloads")
-            assertEquals("Library",MeloXContentLayout.startupTab())
-            assertFailsWith<IllegalArgumentException> { MeloXContentLayout.chooseStartupTab("Search") }
+            block()
         } finally {
-            MeloXSettingsPreferences.setString("general_default_tab",previousDefault)
-            MeloXSettingsPreferences.setString("general_last_tab",previousLast)
-            MeloXSettingsPreferences.setBoolean("general_remember_tab",previousRemember)
+            // A missing setting is different from an explicit selection. Null removes the key.
+            saved.putValues(original)
+            DesktopPageAppearancePreference.reload()
+            MeloXSettingsRuntime.initialize(force = true)
         }
     }
 
-    @Test fun prefilteredModulePlacementAndSourceArePreserved() {
-        val runtime=MeloXSettingsRuntime
-        val previousOrder=runtime.tabOrder
-        val old=listOf(runtime.downloadsEnabled,runtime.downloadsTabPlacement,runtime.podcastsEnabled,runtime.podcastsTabPlacement,
-            runtime.cloudMusicEnabled,runtime.cloudTabPlacement,runtime.libraryTabEnabled,runtime.homeTabEnabled,runtime.exploreTabEnabled)
-        try {
-            MeloXSettingsPreferences.setString("tab_order","Cloud,Downloads,Podcasts,Explore,Home,Library,Settings")
-            MeloXSettingsPreferences.setBoolean("feature_downloads",true); MeloXSettingsPreferences.setBoolean("placement_downloads_tab",true)
-            MeloXSettingsPreferences.setBoolean("feature_podcasts",true); MeloXSettingsPreferences.setBoolean("placement_podcasts_tab",false)
-            MeloXSettingsPreferences.setBoolean("feature_cloud_music",true); MeloXSettingsPreferences.setBoolean("placement_cloud_tab",true)
-            MeloXSettingsPreferences.setBoolean("tab_library",true); MeloXSettingsPreferences.setBoolean("tab_home",true); MeloXSettingsPreferences.setBoolean("tab_explore",true)
-            fun roots(source:MusicSource)=desktopSidebarRootEntries(MeloXContentLayout.visibleTabs(source).map(AppTab::valueOf)).map{it.tab}
-            assertEquals(listOf(AppTab.Cloud,AppTab.Downloads,AppTab.Explore,AppTab.Home,AppTab.Library),roots(MusicSource.Netease))
-            assertEquals(listOf(AppTab.Downloads,AppTab.Library),roots(MusicSource.Local))
-            assertEquals(listOf(AppTab.Library),roots(MusicSource.Bilibili))
-            assertTrue(MeloXContentLayout.rootPageAvailable(MusicSource.Netease,"Podcasts"))
-            MeloXSettingsPreferences.setBoolean("placement_podcasts_tab",true)
-            assertEquals(AppTab.Podcasts,roots(MusicSource.Netease)[2])
-        } finally {
-            MeloXSettingsPreferences.setString("tab_order",previousOrder.joinToString(","))
-            MeloXSettingsPreferences.setBoolean("feature_downloads",old[0]);MeloXSettingsPreferences.setBoolean("placement_downloads_tab",old[1])
-            MeloXSettingsPreferences.setBoolean("feature_podcasts",old[2]);MeloXSettingsPreferences.setBoolean("placement_podcasts_tab",old[3])
-            MeloXSettingsPreferences.setBoolean("feature_cloud_music",old[4]);MeloXSettingsPreferences.setBoolean("placement_cloud_tab",old[5])
-            MeloXSettingsPreferences.setBoolean("tab_library",old[6]);MeloXSettingsPreferences.setBoolean("tab_home",old[7]);MeloXSettingsPreferences.setBoolean("tab_explore",old[8])
-        }
+    @Test fun explicitLaunchChoiceReplacesPriorRememberedRoot() = withExactPreferences(
+        "general_default_tab", "general_last_tab", "general_remember_tab",
+    ) {
+        MeloXSettingsPreferences.setBoolean("general_remember_tab", true)
+        MeloXSettingsPreferences.setString("general_last_tab", "Cloud")
+        assertEquals("Cloud", MeloXContentLayout.startupTab())
+        MeloXContentLayout.chooseStartupTab("Library")
+        assertEquals("Library", MeloXContentLayout.startupTab())
+        assertEquals("Library", MeloXSettingsPreferences.string("general_last_tab", ""))
+        MeloXSettingsPreferences.setBoolean("general_remember_tab", false)
+        MeloXSettingsPreferences.setString("general_last_tab", "Downloads")
+        assertEquals("Library", MeloXContentLayout.startupTab())
+        assertFailsWith<IllegalArgumentException> { MeloXContentLayout.chooseStartupTab("Search") }
+    }
+
+    @Test fun prefilteredModulePlacementAndSourceArePreserved() = withExactPreferences(
+        "tab_order", "tab_home", "tab_library", "tab_explore", "page_appearance",
+        "feature_downloads", "placement_downloads_tab", "feature_podcasts", "placement_podcasts_tab",
+        "feature_cloud_music", "placement_cloud_tab",
+    ) {
+        val settings = MeloXSettingsPreferences
+        settings.setString("tab_order", "Cloud,Downloads,Podcasts,Explore,Home,Library,Settings")
+        settings.setBoolean("feature_downloads", true)
+        settings.setBoolean("placement_downloads_tab", true)
+        settings.setBoolean("feature_podcasts", true)
+        settings.setBoolean("placement_podcasts_tab", false)
+        settings.setBoolean("feature_cloud_music", true)
+        settings.setBoolean("placement_cloud_tab", true)
+        settings.setBoolean("tab_library", true)
+        settings.setBoolean("tab_explore", true)
+        DesktopPageAppearancePreference.select(DesktopPageAppearance.MeloX)
+        val stored = getPreferences("melox_app_settings")
+        fun roots(source: MusicSource) =
+            desktopSidebarRootEntries(MeloXContentLayout.visibleTabs(source).map(AppTab::valueOf)).map { it.tab }
+
+        stored.remove("tab_home")
+        settings.initializeCritical()
+        assertFalse(stored.contains("tab_home"))
+        assertEquals(listOf(AppTab.Downloads, AppTab.Library), roots(MusicSource.Local), "Missing choice must not opt into Local Home")
+        assertEquals(listOf(AppTab.Cloud, AppTab.Downloads, AppTab.Explore, AppTab.Home, AppTab.Library), roots(MusicSource.Netease))
+
+        settings.setBoolean("tab_home", true)
+        assertEquals(listOf(AppTab.Downloads, AppTab.Home, AppTab.Library), roots(MusicSource.Local))
+        DesktopPageAppearancePreference.select(DesktopPageAppearance.Sonify)
+        settings.initializeCritical()
+        assertEquals(listOf(AppTab.Downloads, AppTab.Home, AppTab.Library), roots(MusicSource.Local), "Explicit choice survives appearance and reload")
+        assertEquals(listOf(AppTab.Library), roots(MusicSource.Bilibili))
+        assertTrue(MeloXContentLayout.rootPageAvailable(MusicSource.Netease, "Podcasts"))
+        settings.setBoolean("placement_podcasts_tab", true)
+        assertEquals(AppTab.Podcasts, roots(MusicSource.Netease)[2])
+
+        settings.setBoolean("tab_home", false)
+        assertEquals(listOf(AppTab.Downloads, AppTab.Library), roots(MusicSource.Local))
+        assertFalse(AppTab.Home in roots(MusicSource.Netease), "Explicitly hidden Home stays hidden")
     }
 }
