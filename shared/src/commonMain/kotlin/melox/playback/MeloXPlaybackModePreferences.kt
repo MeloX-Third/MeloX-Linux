@@ -23,12 +23,24 @@ object MeloXPlaybackModePreferences {
     private const val KEY_SHUFFLE = "shuffle"
     private const val KEY_AUTOPLAY = "autoplay"
     private const val KEY_AUTOMIX = "auto_mix"
+    private const val KEY_AUTOMIX_FADE_CURVE = "automix_fade_curve"
+
+    // The render thread reads this once, at the start of an overlap; no
+    // preference access or observer dispatch in the render loop.
+    @Volatile private var nextFadeCurve: MeloXAutoMixFadeCurve? = null
+    private fun fadeCurve(value: String?) =
+        MeloXAutoMixFadeCurve.entries.firstOrNull { it.name == value } ?: MeloXAutoMixFadeCurve.EqualPower
+
+    internal fun fadeCurveAtMixStart(prepared: MeloXAutoMixFadeCurve): MeloXAutoMixFadeCurve =
+        nextFadeCurve ?: prepared
+
 
     private fun prefs() = getPreferences(NAME)
 
     /** Loads the process snapshot once so playback hot paths never poll preferences. */
     fun initialize() {
         val preferences = prefs()
+        nextFadeCurve = fadeCurve(preferences.getString(KEY_AUTOMIX_FADE_CURVE, null))
         MeloXPlaybackModeRuntime.shuffleEnabled = preferences.getBoolean(KEY_SHUFFLE, false)
         MeloXPlaybackModeRuntime.autoplayEnabled = preferences.getBoolean(KEY_AUTOPLAY, false)
         MeloXPlaybackModeRuntime.autoMixEnabled = preferences.getBoolean(KEY_AUTOMIX, false)
@@ -56,7 +68,10 @@ object MeloXPlaybackModePreferences {
         prefs().putBoolean(KEY_AUTOMIX, enabled)
     }
 
-    fun setAutoMixString(key: String, value: String) = prefs().putString(key, value)
+    fun setAutoMixString(key: String, value: String) {
+        prefs().putString(key, value)
+        if (key == KEY_AUTOMIX_FADE_CURVE) nextFadeCurve = fadeCurve(value)
+    }
     fun setAutoMixInt(key: String, value: Int) = prefs().putInt(key, value)
     fun setAutoMixLong(key: String, value: Long) = prefs().putLong(key, value)
     fun setAutoMixBoolean(key: String, value: Boolean) = prefs().putBoolean(key, value)
@@ -75,5 +90,6 @@ object MeloXPlaybackModePreferences {
         MeloXPlaybackModeRuntime.autoMixEnabled = false
         MeloXPlaybackModeRuntime.smartQueueEnabled = false
         prefs().clear()
+        nextFadeCurve = MeloXAutoMixFadeCurve.EqualPower
     }
 }

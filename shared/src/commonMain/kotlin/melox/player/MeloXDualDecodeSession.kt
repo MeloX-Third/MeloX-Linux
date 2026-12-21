@@ -34,7 +34,7 @@ internal class MeloXDualDecodeSession(
     private val onFallback: (Throwable) -> Unit = {},
     private val onReady: () -> Unit = {},
 ) : Closeable {
-    private class Prepared(val source: MeloXDeckSource, val plan: MeloXAutoMixPlan, val curve: MeloXAutoMixFadeCurve,
+    private class Prepared(val source: MeloXDeckSource, val plan: MeloXAutoMixPlan, val curveAtMixStart: () -> MeloXAutoMixFadeCurve,
         val incoming: MeloXBufferedPcmDeck, val replacement: MeloXBufferedPcmDeck?) : Closeable {
         override fun close() { incoming.close(); replacement?.close() }
     }
@@ -78,7 +78,10 @@ internal class MeloXDualDecodeSession(
         pendingHandoff.set(false)
         releaseResources()
     }
-    suspend fun prepareIncoming(next: MeloXDeckSource, plan: MeloXAutoMixPlan, curve: MeloXAutoMixFadeCurve): Boolean = withContext(Dispatchers.IO) {
+    suspend fun prepareIncoming(next: MeloXDeckSource, plan: MeloXAutoMixPlan, curve: MeloXAutoMixFadeCurve): Boolean =
+        prepareIncoming(next, plan) { curve }
+
+    suspend fun prepareIncoming(next: MeloXDeckSource, plan: MeloXAutoMixPlan, curveAtMixStart: () -> MeloXAutoMixFadeCurve): Boolean = withContext(Dispatchers.IO) {
         if (!plan.performsTransition || closed.get() || hasMix()) return@withContext false
         val token = revision.get()
         preparing = true
@@ -94,7 +97,7 @@ internal class MeloXDualDecodeSession(
                     MeloXPcmTempo.filter(plan.outgoingStartRate, plan.outgoingEndRate, plan.durationMs))
                 replacement.awaitReady()
             }
-            val result = Prepared(next, plan, curve, incoming, replacement)
+            val result = Prepared(next, plan, curveAtMixStart, incoming, replacement)
             if (closed.get() || token != revision.get() || !prepared.compareAndSet(null, result)) { result.close(); false }
             else true
         } catch (failure: Throwable) { incoming?.close(); replacement?.close(); throw failure }
@@ -164,6 +167,7 @@ internal class MeloXDualDecodeSession(
                     val blockA = ByteArray(3528); val blockB = ByteArray(3528)
                     val outputQueue = MeloXPcmQueueBudget()
                     var started = false; var mixing: Prepared? = null; var mixStart = -1L; var mixed = 0L
+                    var activeCurve = curve
                     monitor = launch { while (isActive && !closed.get() && revision.get() == version) { publish(); delay(20) } }
                     while (!closed.get() && revision.get() == version) {
                         while (paused.get() && !closed.get() && revision.get() == version) delay(10)
@@ -177,6 +181,9 @@ internal class MeloXDualDecodeSession(
                                 if (prepared.compareAndSet(pending, null)) { pending.close(); onFallback(IOException("AutoMix plan arrived after decode boundary")) }
                             } else if (prepared.compareAndSet(pending, null)) {
                                 mixing = pending; active.set(pending); pendingHandoff.set(true); mixStart = written; mixed = 0
+                                // Settings changed during silent preload apply to this transition.
+                                // Later writes cannot reshape a crossfade that already emitted PCM.
+                                activeCurve = pending.curveAtMixStart()
                                 pending.replacement?.let { a?.close(); a = it }
                                 synchronized(lock) {
                                     segments += Segment(written, segment.source, position, pending.plan.outgoingStartRate, pending.plan.outgoingEndRate, pending.plan.durationMs)
@@ -200,7 +207,7 @@ internal class MeloXDualDecodeSession(
                                 if (received != length) throw IOException("Incoming audio ended during AutoMix")
                                 primaryFrames += count / 4; incomingFrames += received / 4
                                 count = length
-                                mixer.mix(blockA, blockB, count, mixed, currentMix.plan.durationMs * AudioPlayer.PCM_SAMPLE_RATE / 1000, currentMix.curve,
+                                mixer.mix(blockA, blockB, count, mixed, currentMix.plan.durationMs * AudioPlayer.PCM_SAMPLE_RATE / 1000, activeCurve,
                                     bassSwapEnabled = !melox.playback.MeloXEqualizerSettings.current.value.enabled)
                                 mixed += count / 4; overlapFrames += count / 4
                             } catch (failure: Exception) {

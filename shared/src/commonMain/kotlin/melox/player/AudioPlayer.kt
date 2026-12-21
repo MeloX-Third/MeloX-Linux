@@ -3,6 +3,7 @@ package melox.player
 import melox.music.model.MusicTrack
 import melox.playback.MeloXAutoMixPlan
 import melox.playback.MeloXAutoMixFadeCurve
+import melox.playback.MeloXPlaybackModePreferences
 import melox.playback.MeloXAutoMixTransitionRuntime
 import melox.platform.logDebug
 import melox.platform.logError
@@ -150,7 +151,10 @@ object AudioPlayer {
         if (_currentTrack.value?.id != outgoing.id || engine.hasMix()) return false
         owner.tracks[trackKey(incoming)] = incoming
         owner.handoff = { onHandoff(_positionMs.value) }
-        val prepared = engine.prepareIncoming(MeloXDeckSource(uri, headers, identity = trackKey(incoming), durationMs = incoming.durationMs ?: 0), plan, curve)
+        val prepared = engine.prepareIncoming(
+            MeloXDeckSource(uri, headers, identity = trackKey(incoming), durationMs = incoming.durationMs ?: 0),
+            plan,
+        ) { MeloXPlaybackModePreferences.fadeCurveAtMixStart(curve) }
         if (prepared && session.get() === owner && dualSession.get() === engine && engine.hasMix()) {
             MeloXAutoMixTransitionRuntime.status("prepared")
             return true
