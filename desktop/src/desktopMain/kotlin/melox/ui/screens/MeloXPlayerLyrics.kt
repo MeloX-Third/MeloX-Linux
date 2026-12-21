@@ -76,6 +76,14 @@ import androidx.compose.ui.graphics.toArgb
 import melox.network.MeloXHttpClient
 import okhttp3.Request
 import melox.ui.navigation.MeloXBackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.platform.LocalFocusManager
+import melox.settings.MeloXAppLanguage
 import java.awt.Toolkit
 import java.awt.EventQueue
 import java.awt.datatransfer.StringSelection
@@ -86,6 +94,22 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+// Only a line index and timestamp survive a modal close. Completion itself is deliberately
+// not observable by Compose: finishing focus must not replace a focused modifier chain.
+internal class LyricRowReturn(val index: Int, val timeMs: Long, private val started: Long = System.nanoTime()) {
+    var finished = false
+    fun pending(): Boolean = !finished && System.nanoTime() - started < 2_500_000_000L
+}
+
+private fun lyricRowActionName(): String = MeloXAppLanguage.locale.let {
+    when (it.language) {
+        "zh" -> if (it.script == "Hant" || it.country in setOf("TW", "HK", "MO")) "歌詞操作" else "歌词操作"
+        "ja" -> "歌詞の操作"
+        "tr" -> "Şarkı sözü işlemleri"
+        else -> "Lyric actions"
+    }
+}
+
 internal class MeloXPlayerLyricsState(val track: MusicTrack) {
     var document by mutableStateOf<LyricsDocument?>(null)
     var loading by mutableStateOf(true)
@@ -93,20 +117,27 @@ internal class MeloXPlayerLyricsState(val track: MusicTrack) {
     var shareSnapshot by mutableStateOf<VisibleLyricShare?>(null)
         private set
 
-    private var returnToShareTrigger: (() -> Unit)? = null
+    var lyricRowReturn by mutableStateOf<LyricRowReturn?>(null)
+        private set
 
-    fun shareVisible(lines: List<LyricLine>, selectedLine: Int, onReturnFocus: (() -> Unit)? = null) {
-        val snapshot = VisibleLyricShare.capture(track.id, lines, selectedLine)
-        returnToShareTrigger = onReturnFocus.takeIf { snapshot != null }
-        shareSnapshot = snapshot
+    fun shareVisible(lines: List<LyricLine>, selectedLine: Int) {
+        if (shareSnapshot != null) return
+        lyricRowReturn?.finished = true
+        shareSnapshot = VisibleLyricShare.capture(track.id, lines, selectedLine)
     }
 
     fun dismissShare(snapshot: VisibleLyricShare? = shareSnapshot, restoreFocus: Boolean = false) {
         if (shareSnapshot !== snapshot) return
-        val returnFocus = returnToShareTrigger
-        returnToShareTrigger = null
+        if (snapshot == null) {
+            if (!restoreFocus) lyricRowReturn?.finished = true
+            return
+        }
         shareSnapshot = null
-        if (restoreFocus) returnFocus?.invoke()
+        lyricRowReturn = if (restoreFocus) {
+            snapshot.lines.getOrNull(snapshot.initialIndex)?.let {
+                LyricRowReturn(snapshot.initialIndex, it.timeMs)
+            }
+        } else null
     }
 }
 
@@ -179,6 +210,7 @@ internal fun LyricsPage(
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun LyricsPageContent(
     track: MusicTrack,
@@ -386,34 +418,86 @@ private fun LyricsPageContent(
                             translationY = cascade.offset(index)
                             alpha = opacity.coerceIn(0f, 1f)
                         })
-                    val canTap = interactive && MeloXSettingsRuntime.lyricTapSeekEnabled
-                    val canShare = interactive && MeloXSettingsRuntime.lyricLongPressShareEnabled
+                    val acceptsInput = interactive && state.shareSnapshot == null
+                    val canTap = acceptsInput && MeloXSettingsRuntime.lyricTapSeekEnabled
+                    val canShare = acceptsInput && MeloXSettingsRuntime.lyricLongPressShareEnabled
                     val rowFocus = remember { FocusRequester() }
-                    val rowScope = rememberCoroutineScope()
-                    val rowActive by rememberUpdatedState(interactive)
-                    Column(Modifier.fillMaxWidth().testTag("lyric-line-$index").focusRequester(rowFocus).semantics {
-                        this[MeloXLyricTimeMsKey] = line.timeMs
-                        selected = focused
-                    }.onSizeChanged { if (it.height > 0) rowHeights[index] = it.height }
+                    var keyboardFocused by remember { mutableStateOf(false) }
+                    var activationHeld by remember { mutableStateOf(false) }
+                    val restore = state.lyricRowReturn?.takeIf { it.index == index && it.timeMs == line.timeMs }
+                    LaunchedEffect(restore, acceptsInput) {
+                        if (restore == null || !acceptsInput) return@LaunchedEffect
+                        var stableSince: Long? = null
+                        while (restore.pending()) {
+                            val now = withFrameNanos { System.nanoTime() }
+                            if (!restore.pending()) break
+                            if (!keyboardFocused) {
+                                // The user may scroll while dismissing. Never move the list
+                                // just to focus a lyric that is no longer actually visible.
+                                if (listState.layoutInfo.visibleItemsInfo.none { it.index == index + 1 }) break
+                                stableSince = null
+                                runCatching { rowFocus.requestFocus() }
+                            } else {
+                                val first = stableSince ?: now.also { stableSince = it }
+                                if (now - first >= 300_000_000L) restore.finished = true
+                            }
+                        }
+                    }
+                    val openActions = { if (canShare) { onInterfaceInteraction(); state.shareVisible(lines, index) } }
+                    val seek = { if (canTap) { onInterfaceInteraction(); PlaybackCommands.playerController()?.seekTo(line.timeMs) } }
+                    val rightClick = if (!canShare) Modifier else Modifier.onPointerEvent(
+                        PointerEventType.Press, PointerEventPass.Initial
+                    ) { event ->
+                        if (event.button == PointerButton.Secondary && event.changes.any { !it.isConsumed }) {
+                            event.changes.forEach { it.consume() }
+                            openActions()
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth().testTag("lyric-line-$index").focusRequester(rowFocus)
+                        .onFocusChanged {
+                            keyboardFocused = it.isFocused
+                            if (!it.isFocused) activationHeld = false
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (!keyboardFocused || !acceptsInput) return@onPreviewKeyEvent false
+                            if (event.type == KeyEventType.KeyDown) restore?.finished = true
+                            val code = event.key.nativeKeyCode
+                            when {
+                                canShare && (code == java.awt.event.KeyEvent.VK_CONTEXT_MENU ||
+                                    (code == java.awt.event.KeyEvent.VK_F10 && event.isShiftPressed)) -> {
+                                    if (event.type == KeyEventType.KeyDown) openActions()
+                                    true
+                                }
+                                canTap && (code == java.awt.event.KeyEvent.VK_ENTER || code == java.awt.event.KeyEvent.VK_SPACE) -> {
+                                    if (event.type == KeyEventType.KeyDown && !activationHeld) {
+                                        activationHeld = true
+                                        seek()
+                                    } else if (event.type == KeyEventType.KeyUp) activationHeld = false
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .then(rightClick)
+                        .semantics {
+                            this[MeloXLyricTimeMsKey] = line.timeMs
+                            selected = focused}.onSizeChanged { if (it.height > 0) rowHeights[index] = it.height }
                         .graphicsLayer {
                             translationY = cascade.offset(index)
                             val scale = 1f + (MeloXSettingsRuntime.lyricFocusScale - 1f) * max(scaleProgress, focus)
                             scaleX = scale; scaleY = scale
                             transformOrigin = TransformOrigin(if (flipped) 1f else 0f, 0f)
-                        }.combinedClickable(enabled = canTap || canShare,
+                        }
+                        .focusable(enabled = canTap || canShare)
+                        .focusProperties { canFocus = false }
+                        .combinedClickable(enabled = canTap || canShare,
                             interactionSource = remember { LyricTouchInteractionSource() },
                             indication = androidx.compose.foundation.LocalIndication.current,
-                            onClick = { if (canTap) { onInterfaceInteraction(); PlaybackCommands.playerController()?.seekTo(line.timeMs) } },
-                            onLongClick = if (canShare) ({
-                                onInterfaceInteraction()
-                                state.shareVisible(lines, index) {
-                                    rowScope.launch {
-                                        // The modal focus boundary must be disposed first.
-                                        withFrameNanos { }
-                                        if (rowActive) runCatching { rowFocus.requestFocus() }
-                                    }
-                                }
-                            }) else null)
+                            onClick = seek,
+                            onLongClickLabel = if (canShare) lyricRowActionName() else null,
+                            onLongClick = if (canShare) openActions else null)
+                        .then(if (keyboardFocused) Modifier.border(1.dp, surface.foreground.copy(alpha = .85f),
+                            RoundedCornerShape(8.dp)) else Modifier)
                         .padding(horizontal = surface.horizontalInset.dp),
                         horizontalAlignment = if (flipped) Alignment.End else Alignment.Start) {
                         beforeLead.forEach {
@@ -491,8 +575,14 @@ private fun lyricEmphasis(focus: Float, dim: Float): Float {
 @Composable
 internal fun MeloXLyricShareHost(track: MusicTrack, sourceColor: Color, owner: MeloXPlayerLyricsState) {
     val snapshot = owner.shareSnapshot?.takeIf { it.trackId == track.id } ?: return
+    val modalFocus = LocalFocusManager.current
     key(snapshot) {
-        MeloXLyricSharePanel(track, sourceColor, snapshot) { owner.dismissShare(snapshot, restoreFocus = true) }
+        MeloXLyricSharePanel(track, sourceColor, snapshot) {
+            if (owner.shareSnapshot === snapshot) {
+                modalFocus.clearFocus(force = true)
+                owner.dismissShare(snapshot, restoreFocus = true)
+            }
+        }
     }
 }
 
