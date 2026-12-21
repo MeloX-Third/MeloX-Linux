@@ -33,12 +33,17 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
         writeTracks(value.map { track -> track.copy(isFavorite = oldFavorites[track.fileKey] ?: track.isFavorite) })
     }
 
-    private fun writeTracks(value: List<LocalTrackRecord>) {
-        val array = JSONArray()
-        value.distinctBy(LocalTrackRecord::fileKey).forEach { track ->
-            array.put(encodeTrack(track))
-        }
-        preferences.putString("tracks", array.toString())
+    private fun writeTracks(value: List<LocalTrackRecord>) =
+        preferences.putString("tracks", encodeTracks(value))
+
+    private fun encodeTracks(value: List<LocalTrackRecord>) = JSONArray().apply {
+        value.distinctBy(LocalTrackRecord::fileKey).forEach { put(encodeTrack(it)) }
+    }.toString()
+
+    /** Moving the selected scan root and its index together avoids a partial preference commit. */
+    internal fun commitSelectedDirectoryScan(records: List<LocalTrackRecord>, root: LocalScanRoot) = transaction {
+        val roots = scanRoots().filterNot { it.uri == root.uri } + root
+        preferences.putValues(mapOf("tracks" to encodeTracks(records), "roots" to encodeRoots(roots)))
     }
 
     @Synchronized
@@ -179,19 +184,17 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
     @Synchronized
     fun addScanRoot(root: LocalScanRoot) {
         val roots = scanRoots().filterNot { it.uri == root.uri } + root
-        val array = JSONArray()
-        roots.forEach { array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags)) }
-        preferences.putString("roots", array.toString())
+        preferences.putString("roots", encodeRoots(roots))
     }
 
     @Synchronized
     fun removeScanRoot(uri: String) {
-        val array = JSONArray()
-        scanRoots().filterNot { it.uri == uri }.forEach {
-            array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags))
-        }
-        preferences.putString("roots", array.toString())
+        preferences.putString("roots", encodeRoots(scanRoots().filterNot { it.uri == uri }))
     }
+
+    private fun encodeRoots(roots: List<LocalScanRoot>) = JSONArray().apply {
+        roots.forEach { put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags)) }
+    }.toString()
 
     private fun readArray(key: String): List<Any> {
         val raw = preferences.getString(key, null) ?: return emptyList()
