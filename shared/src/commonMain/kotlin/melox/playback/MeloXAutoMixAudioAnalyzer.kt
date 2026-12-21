@@ -40,6 +40,7 @@ class MeloXAutoMixAudioAnalyzer {
         try {
             val result = permits.withPermit {
                 val accumulator = PcmFeatures(windowStartMs)
+                val initialOpeningStamp = if (windowStartMs == 0L) MeloXAutoMixIntro.openingStamp(uri) else null
                 FfmpegPcmDecoder(uri, headers, windowStartMs, windowDurationMs).use { decoder ->
                     // Cancellation closes native pipes even when a network read blocks.
                     val cancellation = coroutineContext.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { decoder.close() }
@@ -54,7 +55,10 @@ class MeloXAutoMixAudioAnalyzer {
                         decoder.verifyExit()
                     } finally { cancellation.dispose() }
                 }
-                accumulator.finish()
+                val measured = accumulator.finish()
+                val stamp = initialOpeningStamp?.takeIf { measured.continuousZeroOpeningMs > 0 &&
+                    it == MeloXAutoMixIntro.openingStamp(uri) }
+                measured.copy(openingFileStamp = stamp)
             }
             synchronized(cache) { cache[key] = result }
             if (MeloXAudioAnalysisPreferences.persistentEnabled()) store.put(key, result)
@@ -79,6 +83,9 @@ class MeloXAutoMixAudioAnalyzer {
         private var phase = 0
         private var samples = 0L
         private var previousEnergy = 0f
+        private var quietPrefixFrames = 0L
+        private var quietPrefixRate = 0
+        private var quietPrefixFinished = offset != 0L
         private val real = FloatArray(FFT_SIZE)
         private val imaginary = FloatArray(FFT_SIZE)
         private val previousSpectrum = FloatArray(FFT_SIZE / 2)
@@ -89,7 +96,22 @@ class MeloXAutoMixAudioAnalyzer {
             val input = ByteBuffer.wrap(bytes, 0, size).order(ByteOrder.LITTLE_ENDIAN)
             while (input.remaining() >= channels * 2) {
                 var mono = 0f
-                repeat(channels) { mono += input.short / 32768f }
+                var containsSignal = false
+                repeat(channels) {
+                    val sample = input.short.toInt()
+                    mono += sample / 32768f
+                    // Check each raw channel before averaging or normalization.
+                    // Any nonzero sample, including faint signal or dither, ends the proof.
+                    if (!quietPrefixFinished && sample != 0) containsSignal = true
+                }
+                if (!quietPrefixFinished) {
+                    if (quietPrefixRate == 0) quietPrefixRate = rate
+                    if (rate != quietPrefixRate || containsSignal) quietPrefixFinished = true
+                    else {
+                        quietPrefixFrames++
+                        if (quietPrefixFrames * 1000 / rate >= MeloXAutoMixIntro.MaxTrimMs) quietPrefixFinished = true
+                    }
+                }
                 mono /= channels
                 phase += TARGET_RATE
                 while (phase >= rate) {
@@ -155,7 +177,10 @@ class MeloXAutoMixAudioAnalyzer {
                 }
                 add(last)
             }.distinct().sorted().toLongArray()
-            return MeloXAutoMixTrackAnalysis(tempo.first, tempo.second, first, last, beats, downbeats, phrases, normalized)
+            // Report only whole 20ms spans before the first non-zero sample.
+            val quietMs = if (quietPrefixRate > 0) quietPrefixFrames * 1000 / quietPrefixRate / 20 * 20 else 0L
+            return MeloXAutoMixTrackAnalysis(tempo.first, tempo.second, first, last, beats, downbeats, phrases, normalized,
+                quietMs.coerceIn(0, MeloXAutoMixIntro.MaxTrimMs))
         }
     }
     companion object {

@@ -125,6 +125,9 @@ data class MeloXAutoMixTrackAnalysis(
     val downbeatTimesMs: LongArray,
     val phraseBoundariesMs: LongArray,
     val frames: List<MeloXAutoMixFrame>,
+    // Legacy caches have no proof of contiguous digital silence and therefore never skip.
+    val continuousZeroOpeningMs: Long = 0,
+    val openingFileStamp: String? = null,
 ) {
     fun frameAt(timeMs: Long): MeloXAutoMixFrame? {
         if (frames.isEmpty()) return null
@@ -179,12 +182,12 @@ object MeloXAutoMixPlanner {
         val duration = requestedDuration.coerceIn(MIN_DURATION_MS, available)
         if (duration < MIN_DURATION_MS) return MeloXAutoMixPlan(0L, 0L)
 
-        val incomingStart = if (settings.skipQuietOpening) incoming.firstAudibleMs.coerceAtLeast(0L) else 0L
         val rates = if (settings.tempoMatching) tempoRates(outgoing.bpm, incoming.bpm, settings.maxTempoAdjustment) else 1f to 1f
         return MeloXAutoMixPlan(
             durationMs = duration,
             outgoingStartMs = 0L,
-            incomingStartMs = incomingStart,
+            // This compatibility planner input has no raw-PCM opening proof.
+            incomingStartMs = 0L,
             outgoingStartRate = 1f,
             outgoingEndRate = rates.first,
             incomingStartRate = rates.second,

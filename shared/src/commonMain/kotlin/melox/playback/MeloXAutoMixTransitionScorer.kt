@@ -4,7 +4,12 @@ import kotlin.math.*
 
 /** Phrase/energy/spectral scoring from pinned Android 3f877ea's analyzer. */
 object MeloXAutoMixTransitionScorer {
-    fun plan(settings: MeloXAutoMixSettings, outgoing: MeloXAutoMixTrackAnalysis, incoming: MeloXAutoMixTrackAnalysis): MeloXAutoMixPlan? {
+    fun plan(settings: MeloXAutoMixSettings, outgoing: MeloXAutoMixTrackAnalysis, incoming: MeloXAutoMixTrackAnalysis): MeloXAutoMixPlan? =
+        // This compatibility entry has no verified per-track lyric scope.
+        plan(settings, outgoing, incoming, firstProtectedLineMs = 0L)
+
+    internal fun plan(settings: MeloXAutoMixSettings, outgoing: MeloXAutoMixTrackAnalysis, incoming: MeloXAutoMixTrackAnalysis,
+        firstProtectedLineMs: Long?): MeloXAutoMixPlan? {
         if (min(outgoing.confidence, incoming.confidence) < settings.minimumConfidence || outgoing.bpm <= 0 || incoming.bpm <= 0) return null
         val aligned = listOf(incoming.bpm / 2, incoming.bpm, incoming.bpm * 2).minBy { abs(it - outgoing.bpm) }
         val canMatch = settings.tempoMatching && abs(outgoing.bpm / aligned - 1) <= settings.maxTempoAdjustment
@@ -15,19 +20,21 @@ object MeloXAutoMixTransitionScorer {
         val requested = (settings.transitionBars * 4 * (outgoingBeat + incomingBeat) / 2).toLong()
         val tailCut = (settings.tailCutBars * 4 * outgoingBeat).toLong()
         val earliest = outgoing.firstAudibleMs + (outgoing.lastAudibleMs - outgoing.firstAudibleMs).coerceAtLeast(1) * 75 / 100
-        val latestIncoming = incoming.firstAudibleMs + (incoming.lastAudibleMs - incoming.firstAudibleMs).coerceAtLeast(1) * 25 / 100
+        val incomingStart = MeloXAutoMixIntro.skipMs(settings.skipQuietOpening, incoming.continuousZeroOpeningMs, firstProtectedLineMs)
         val desiredEnd = (outgoing.lastAudibleMs - tailCut).coerceAtLeast(earliest + requested).coerceAtMost(outgoing.lastAudibleMs)
         val maximum = min(32_000L, min(min((desiredEnd - earliest - 500).coerceAtLeast(0),
-            (incoming.lastAudibleMs - incoming.firstAudibleMs - 500).coerceAtLeast(0)), (45_000 / max(incomingRate, 1f)).toLong()))
+            (incoming.lastAudibleMs - incomingStart - 500).coerceAtLeast(0)), (45_000 / max(incomingRate, 1f)).toLong()))
         val duration = requested.coerceAtLeast(3000).coerceAtMost(maximum)
         if (duration < MeloXAutoMixPlanner.MIN_DURATION_MS) return null
         val targetStart = desiredEnd - duration
         val outgoingBeats = outgoing.beatTimesMs.withIndex().filter { it.value in earliest..(targetStart + 80) }.takeLast(48)
-        val incomingBeats = incoming.beatTimesMs.withIndex().filter { it.value in incoming.firstAudibleMs..(latestIncoming + 80) }.take(48)
-            .ifEmpty { if (incoming.firstAudibleMs <= latestIncoming) listOf(IndexedValue(0, incoming.firstAudibleMs)) else emptyList() }
-        if (outgoingBeats.isEmpty() || incomingBeats.isEmpty()) return null
-        var best = Double.POSITIVE_INFINITY; var outgoingStart = 0L; var incomingStart = 0L
-        outgoingBeats.forEach { out -> incomingBeats.forEach { into ->
+        if (outgoingBeats.isEmpty()) return null
+        // Beat matching may score the fade but cannot seek the incoming deck.
+        val into = IndexedValue(incoming.beatTimesMs.indices.minByOrNull {
+            abs(incoming.beatTimesMs[it] - incomingStart)
+        } ?: 0, incomingStart)
+        var best = Double.POSITIVE_INFINITY; var outgoingStart = 0L
+        outgoingBeats.forEach { out ->
             val timing = (abs(out.value - targetStart) / max(duration * 1.75, 12_000.0)).coerceIn(0.0, 1.0)
             val phrase = (phrasePenalty(out.index) + phrasePenalty(into.index)) / 2
             val boundary = 1 - (boundaryStrength(outgoing, out.value) + boundaryStrength(incoming, into.value)) / 2
@@ -39,9 +46,9 @@ object MeloXAutoMixTransitionScorer {
             val tempo = (abs(incomingRate - 1) / .10).coerceIn(0.0, 1.0)
             val score = timing * .25 + phrase * .08 + boundary * .19 + contour * .13 + quietIncoming * .09 +
                 quietOutgoing * .05 + overlap * .17 + tempo * .04 + climax * .18
-            if (score < best) { best = score; outgoingStart = out.value; incomingStart = into.value }
-        } }
-        return MeloXAutoMixPlan(duration, if (settings.skipQuietOpening) max(incomingStart, incoming.firstAudibleMs) else incomingStart,
+            if (score < best) { best = score; outgoingStart = out.value }
+        }
+        return MeloXAutoMixPlan(duration, incomingStart,
             outgoingStartMs = outgoingStart, outgoingEndRate = outgoingRate, incomingStartRate = incomingRate, usedSmartAnalysis = true)
     }
     private fun overlapPenalty(outStart: Long, inStart: Long, duration: Long, outRate: Float, inRate: Float,

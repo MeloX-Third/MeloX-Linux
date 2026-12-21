@@ -1,5 +1,6 @@
 package melox.playback
 
+import melox.platform.MeloXPreferences
 import melox.platform.getPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ object MeloXPlaybackModePreferences {
     private const val KEY_AUTOPLAY = "autoplay"
     private const val KEY_AUTOMIX = "auto_mix"
     private const val KEY_AUTOMIX_FADE_CURVE = "automix_fade_curve"
+    private const val KEY_SKIP_QUIET_OPENING = "automix_skip_quiet_opening"
 
     // The render thread reads this once, at the start of an overlap; no
     // preference access or observer dispatch in the render loop.
@@ -52,6 +54,10 @@ object MeloXPlaybackModePreferences {
     fun autoplay(): Boolean = prefs().getBoolean(KEY_AUTOPLAY, false)
 
     fun autoMix(): Boolean = prefs().getBoolean(KEY_AUTOMIX, false)
+
+    /** The historical settings default is not an explicit decision to cut a track's opening. */
+    fun skipQuietOpeningExplicitlyEnabled(preferences: MeloXPreferences = prefs()): Boolean =
+        preferences.contains(KEY_SKIP_QUIET_OPENING) && preferences.getBoolean(KEY_SKIP_QUIET_OPENING, false)
 
     fun setShuffle(enabled: Boolean) {
         MeloXPlaybackModeRuntime.shuffleEnabled = enabled

@@ -731,7 +731,11 @@ class MeloXDesktopPlayer internal constructor(
             MeloXAutoMixTransitionRuntime.status("waiting", "AutoMix 将从下一首开始使用双解码输出")
             return
         }
-        val settings = MeloXAutoMixSettings.read()
+        // Preserve the persisted model/default elsewhere, but only a saved true
+        // authorizes an opening trim for this transition.
+        val settings = MeloXAutoMixSettings.read().copy(
+            skipQuietOpening = MeloXPlaybackModePreferences.skipQuietOpeningExplicitlyEnabled(),
+        )
         val duration = AudioPlayer.getDurationMs()
         if (duration <= 0 || duration - AudioPlayer.getCurrentPositionMs() > settings.preloadLeadMs) return
         val resolvedSource = currentResolved ?: return
@@ -753,7 +757,12 @@ class MeloXDesktopPlayer internal constructor(
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
                 } else null
-                val smart = analyses?.let { MeloXAutoMixTransitionScorer.plan(settings, it.first, it.second) }
+                val smart = analyses?.let { (outgoingFeatures, incomingFeatures) ->
+                    val firstLine = if (settings.skipQuietOpening && incomingFeatures.continuousZeroOpeningMs > 0)
+                        MeloXAutoMixIntro.firstProtectedLineMs(trackFor(target.song), incomingRequest.uri, incomingFeatures.openingFileStamp)
+                    else 0L
+                    MeloXAutoMixTransitionScorer.plan(settings, outgoingFeatures, incomingFeatures, firstLine)
+                }
                 val fallback = MeloXAutoMixPlanner.plan(settings.copy(mode = if (settings.mode == MeloXAutoMixMode.Fixed) MeloXAutoMixMode.Fixed else MeloXAutoMixMode.Smart), duration)
                 val selectedPlan = smart ?: fallback.copy(outgoingStartMs = (duration - fallback.durationMs - fallback.outgoingEndOffsetMs).coerceAtLeast(0))
                 if (!selectedPlan.performsTransition) { MeloXAutoMixTransitionRuntime.cancel("分析未满足阈值，正常播放"); return@launch }

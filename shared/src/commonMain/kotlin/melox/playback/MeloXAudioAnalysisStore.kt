@@ -56,6 +56,8 @@ private fun MeloXAutoMixTrackAnalysis.toJson(): JSONObject = JSONObject().apply 
     put("confidence", confidence)
     put("firstAudibleMs", firstAudibleMs)
     put("lastAudibleMs", lastAudibleMs)
+    put("continuousZeroOpeningMs", continuousZeroOpeningMs.coerceIn(0, MeloXAutoMixIntro.MaxTrimMs))
+    openingFileStamp?.let { put("openingFileStamp", it) }
     put("beatTimesMs", JSONArray(beatTimesMs.toList()))
     put("downbeatTimesMs", JSONArray(downbeatTimesMs.toList()))
     put("phraseBoundariesMs", JSONArray(phraseBoundariesMs.toList()))
@@ -98,5 +100,7 @@ private fun JSONObject.toAnalysis(): MeloXAutoMixTrackAnalysis {
         downbeatTimesMs = longArray("downbeatTimesMs"),
         phraseBoundariesMs = longArray("phraseBoundariesMs"),
         frames = frames,
+        continuousZeroOpeningMs = optLong("continuousZeroOpeningMs", 0L).coerceIn(0, MeloXAutoMixIntro.MaxTrimMs),
+        openingFileStamp = optString("openingFileStamp").takeIf { it.isNotBlank() },
     )
 }
