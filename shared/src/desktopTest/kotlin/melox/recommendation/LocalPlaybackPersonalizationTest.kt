@@ -159,6 +159,15 @@ object LocalPlaybackPersonalizationProbe {
                 store.writeCandidateTracks(listOf(fixture))
                 store.writeRecommendations(listOf(matching))
                 check(view.savedTracks().map { it.id } == listOf(fixture.id))
+                val candidates = org.json.JSONArray(p.getString("candidate_tracks", "[]"))
+                val unrecognized = org.json.JSONObject().put("source", "unknown-service").put("id", fixture.id.value)
+                    .put("title", fixture.title).put("artist", fixture.artistText)
+                val legacy = org.json.JSONArray().put(unrecognized).put(org.json.JSONObject().put("source", "local"))
+                    .put(candidates.getJSONObject(0))
+                p.putString("candidate_tracks", legacy.toString())
+                val kept = view.savedTracks().single()
+                check(kept.id == fixture.id && kept.artworkUrl == null)
+
 
                 val permit = checkNotNull(store.playbackConsent())
                 check(store.recordLocalPlayback(start(permit)))
