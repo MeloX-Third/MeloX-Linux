@@ -101,6 +101,50 @@ class LocalPlaylistLifecycleTest {
         assertEquals(before, f.prefs.getString("playlists", null))
     }
 
+    @Test fun removingSecondOccurrenceKeepsTheFirstRawSlotsAndAllOtherUserData() = fixture { f ->
+        val beforeList = f.provider.createPlaylist("Before")
+        val selected = f.provider.createPlaylist("Editable list")
+        val afterList = f.provider.createPlaylist("After")
+        val records = listOf("first", "missing fixture id", "second", "first")
+        f.seed(selected.id.value, records)
+        f.seed(afterList.id.value, listOf("first", "first"))
+        f.repository.setFavorite("first", true)
+        val media = f.media.map(File::readBytes)
+        val indexedBefore = f.repository.tracks()
+        val rows = f.provider.playlistDetail(selected, 1, 20).tracks.map { track ->
+            melox.model.SearchSong(0, track.title, "", "", null, providerTrack = track)
+        }
+        val token = requireNotNull(melox.library.playlistTrackOccurrences(selected.id, rows).last())
+        assertEquals(1, token.ordinal)
+        assertEquals(2, token.matchingCount)
+        assertTrue(f.provider.removePlaylistOccurrence(selected, token))
+        val reopened = LocalProvider(repository = LocalMusicRepository(f.prefs))
+        assertEquals(listOf(beforeList.id, selected.id, afterList.id), reopened.writablePlaylists(1, 50).items.map { it.id })
+        assertEquals(listOf("first", "second"), reopened.playlistDetail(selected, 1, 20).tracks.map { it.id.value })
+        assertEquals(listOf("first", "missing fixture id", "second"), f.repository.playlists().single { it.id == selected.id.value }.trackKeys)
+        assertEquals(listOf("first", "first"), f.repository.playlists().single { it.id == afterList.id.value }.trackKeys)
+        assertEquals(indexedBefore, f.repository.tracks())
+        f.media.zip(media).forEach { (file, bytes) -> assertContentEquals(bytes, file.readBytes()) }
+        assertFalse(reopened.removePlaylistOccurrence(selected, token), "an already-committed request must not remove another entry")
+    }
+
+    @Test fun staleMembershipAndForeignSourceRejectTheExactRemovalWithoutWrites() = fixture { f ->
+        val selected = f.provider.createPlaylist("Local")
+        val other = f.provider.createPlaylist("Local")
+        f.seed(selected.id.value, listOf("first", "second", "first"))
+        val rows = f.provider.playlistDetail(selected, 1, 20).tracks.map { track ->
+            melox.model.SearchSong(0, track.title, "", "", null, providerTrack = track)
+        }
+        val token = requireNotNull(melox.library.playlistTrackOccurrences(selected.id, rows).last())
+        f.seed(selected.id.value, listOf("first", "first", "second")) // an update while the confirmation was open
+        val before = f.prefs.getString("playlists", null)
+        assertFalse(f.provider.removePlaylistOccurrence(selected, token))
+        assertFailsWith<IllegalArgumentException> { f.provider.removePlaylistOccurrence(other, token) }
+        val foreign = selected.copy(id = MusicResourceId(MusicSource.Netease, selected.id.value))
+        assertFailsWith<IllegalArgumentException> { f.provider.removePlaylistOccurrence(foreign, token) }
+        assertEquals(before, f.prefs.getString("playlists", null))
+    }
+
     private fun fixture(block: suspend (Fixture) -> Unit) = runBlocking<Unit> {
         val home = File(System.getProperty("user.home"))
         check(File(home, "isolated-l09-fixture.marker").isFile) { "A disposable home is required" }

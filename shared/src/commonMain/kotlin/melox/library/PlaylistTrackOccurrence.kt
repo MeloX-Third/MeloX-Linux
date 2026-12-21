@@ -31,8 +31,15 @@ fun playlistTrackOccurrences(
     playlist: MusicResourceId,
     complete: List<SearchSong>,
 ): List<PlaylistTrackOccurrence?> {
-    if (!playlist.isLocalPlaylistResource()) return List(complete.size) { null }
-    val identities = complete.map { it.playlistTrackIdentity() }
+    return playlistTrackOccurrencesFromIdentities(playlist, complete.map { it.playlistTrackIdentity() })
+}
+
+/** Use the same visible membership revision for rendering and for atomic local edits. */
+internal fun playlistTrackOccurrencesFromIdentities(
+    playlist: MusicResourceId,
+    identities: List<MusicResourceId?>,
+): List<PlaylistTrackOccurrence?> {
+    if (!playlist.isLocalPlaylistResource()) return List(identities.size) { null }
     val counts = identities.filterNotNull().filter { it.isLocalPlaylistResource() }.groupingBy { it }.eachCount()
     val ordinals = mutableMapOf<MusicResourceId, Int>()
     val digest = MessageDigest.getInstance("SHA-256")

@@ -3,6 +3,10 @@ package melox.provider.local
 import melox.platform.MeloXPreferences
 import melox.platform.getPreferences
 import melox.lyrics.LyricsDocument
+import melox.library.PlaylistTrackOccurrence
+import melox.library.playlistTrackOccurrencesFromIdentities
+import melox.music.model.MusicResourceId
+import melox.music.model.MusicSource
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -119,6 +123,22 @@ class LocalMusicRepository internal constructor(private val preferences: MeloXPr
         if (index < 0) return@transaction false
         val current = all[index]
         if (current.name != name) writePlaylists(all.toMutableList().apply { this[index] = current.copy(name = name) })
+        true
+    }
+
+    /** A stale visible revision cannot remove a different occurrence; raw unindexed slots are untouched. */
+    internal fun removePlaylistOccurrence(expected: PlaylistTrackOccurrence): Boolean = transaction {
+        val all = playlists()
+        val playlistIndex = all.indices.filter { all[it].id == expected.playlist.value }.singleOrNull()
+            ?: return@transaction false
+        val current = all[playlistIndex]
+        val indexed = tracks().mapTo(hashSetOf(), LocalTrackRecord::fileKey)
+        val visibleSlots = current.trackKeys.indices.filter { current.trackKeys[it] in indexed }
+        val identities = visibleSlots.map { MusicResourceId(MusicSource.Local, current.trackKeys[it]) }
+        val tokens = playlistTrackOccurrencesFromIdentities(expected.playlist, identities)
+        val visibleIndex = tokens.indices.filter { tokens[it] == expected }.singleOrNull() ?: return@transaction false
+        val nextKeys = current.trackKeys.toMutableList().apply { removeAt(visibleSlots[visibleIndex]) }
+        writePlaylists(all.toMutableList().apply { this[playlistIndex] = current.copy(trackKeys = nextKeys) })
         true
     }
 

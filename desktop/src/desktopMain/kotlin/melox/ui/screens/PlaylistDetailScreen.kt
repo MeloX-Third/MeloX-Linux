@@ -172,6 +172,9 @@ fun PlaylistDetailScreen(
         val editableLocal = localPlaylistEditTarget(playlist.providerPlaylist,
             detail?.summary?.providerPlaylist.takeIf { !loading && error == null })
         val localEditor = rememberLocalPlaylistEditor(playlist.providerPlaylist)
+        var pendingRowRemoval by remember(playlist.providerPlaylist?.id) {
+            mutableStateOf<melox.ui.desktop.DesktopLocalPlaylistOccurrenceRemoval?>(null)
+        }
         androidx.compose.runtime.CompositionLocalProvider(
             melox.ui.desktop.LocalDesktopCollectionIndexedSong provides { _: SearchSong, index: Int ->
                 playDisplayedRow(index)
@@ -235,7 +238,16 @@ fun PlaylistDetailScreen(
                 if (isLocalPlaylist) filtered.indices.singleOrNull { filtered[it] === song }?.let(::playDisplayedRow)
                 else PlaybackCommands.playQueue(songs, song.id)
             },
-            onMore = { actionSong = it },
+            onMore = { song ->
+                pendingRowRemoval = editableLocal?.let { target ->
+                    filtered.indices.singleOrNull { filtered[it] === song }?.let { index ->
+                        visibleOccurrences.getOrNull(index)?.let { occurrence ->
+                            melox.ui.desktop.DesktopLocalPlaylistOccurrenceRemoval(target, occurrence, song.name)
+                        }
+                    }
+                }
+                actionSong = song
+            },
             onMenuAnchor = { menuAnchor = it },
             status = operation,
             tag = "desktop-playlist-detail",
@@ -259,7 +271,8 @@ fun PlaylistDetailScreen(
                     val moved = LocalProvider().moveAdjacentPlaylistTrack(localPlaylist, move.itemKey, move.neighborKey, move.upward)
                     check(moved) { DesktopLocalPlaylistMove.failure(java.util.Locale.getDefault()) }
                 }
-            melox.ui.desktop.MeloXDesktopSongMenu(song, { actionSong = null }, anchor = menuAnchor,
+            androidx.compose.runtime.CompositionLocalProvider(melox.ui.desktop.LocalDesktopPlaylistRemoval provides pendingRowRemoval) {
+            melox.ui.desktop.MeloXDesktopSongMenu(song, { actionSong = null; pendingRowRemoval = null }, anchor = menuAnchor,
                 sourcePlaylist = if (playlist.providerPlaylist == null) melox.download.MeloXDownloadPlaylistRef(shown.id, shown.name, shown.coverUrl) else null,
                 sourceOwnedPlaylistId = shown.id.takeIf { playlist.providerPlaylist == null && accountUserId != null && shown.creatorUserId == accountUserId },
                 sourceProviderPlaylist = playlist.providerPlaylist,
@@ -267,6 +280,7 @@ fun PlaylistDetailScreen(
                 localMoves = moves,
                 onLocalMove = handleLocalMove,
             )
+            }
         }
         return
     }

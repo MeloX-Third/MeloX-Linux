@@ -79,6 +79,9 @@ internal fun MeloXDesktopSongMenu(
     val provider = remember(track?.id?.source) { track?.let { MeloXMusicProviders.create()[it.id.source] } }
     val writer = provider as? PlaylistWriteCapability
     val sync = provider as? PlaylistSyncCapability
+    val localPlaylist = sourceProviderPlaylist?.id?.let { it == melox.music.model.MusicResourceId(MusicSource.Local, it.value) } == true
+    val requestedRemoval = LocalDesktopPlaylistRemoval.current?.takeIf { it.playlist.id == sourceProviderPlaylist?.id && it.occurrence.track == track?.id }
+    var localRemovalForConfirmation by remember { mutableStateOf<DesktopLocalPlaylistOccurrenceRemoval?>(null) }
     val local = (provider as? melox.provider.local.LocalProvider)?.takeIf { track?.id?.source == MusicSource.Local }
     val localRevision by melox.music.provider.MeloXUnifiedFavorites.revision.collectAsState()
     val appLocal = track?.id?.source == MusicSource.Local && remember(localRevision) { runCatching { melox.music.provider.MeloXUnifiedFavorites.enabled() }.getOrDefault(false) }
@@ -238,8 +241,13 @@ internal fun MeloXDesktopSongMenu(
                     } }
                 }
             }
-            if (sourceOwnedPlaylistId != null && id != null || sourceProviderPlaylist != null && sync != null) {
-                DesktopSongMenuItem("ui.playlists.remove_song", MeloXSymbol.Trash, "remove", !busy) { menuOpen = false; removing = true }
+            if (requestedRemoval != null || !localPlaylist &&
+                (sourceOwnedPlaylistId != null && id != null || sourceProviderPlaylist != null && sync != null)) {
+                DesktopSongMenuItem("ui.playlists.remove_song", MeloXSymbol.Trash, "remove", !busy) {
+                    localRemovalForConfirmation = requestedRemoval
+                    menuOpen = false
+                    removing = true
+                }
             }
             if (onLocalMove != null && track?.id?.source == MusicSource.Local) {
                 localMoves.forEach { move ->
@@ -339,10 +347,22 @@ internal fun MeloXDesktopSongMenu(
             menuOpen = true
         }
     }
-    if (removing) DesktopMessageDialog("ui.playlists.remove_song", desktopFormat("ui.playlists.remove_song.message", song.name),
+    if (removing) DesktopMessageDialog("ui.playlists.remove_song",
+        localRemovalForConfirmation?.confirmation() ?: desktopFormat("ui.playlists.remove_song.message", song.name),
         onDismiss = { if (!busy) onDismiss() }, confirmKey = "ui.playlists.remove_song", enabled = !busy, onConfirm = {
             operation {
-                if (id != null && sourceOwnedPlaylistId != null) operations.removeSongFromPlaylist(id, sourceOwnedPlaylistId)
+                val selectedEntry = localRemovalForConfirmation
+                if (selectedEntry != null) {
+                    try {
+                        check(selectedEntry.playlist.id == sourceProviderPlaylist?.id && selectedEntry.occurrence.track == track?.id) {
+                            selectedEntry.staleMessage()
+                        }
+                        selectedEntry.commit()
+                    } finally {
+                        removing = false
+                        localRemovalForConfirmation = null
+                    }
+                } else if (id != null && sourceOwnedPlaylistId != null) operations.removeSongFromPlaylist(id, sourceOwnedPlaylistId)
                 else requireNotNull(sync).removeTrackFromPlaylist(requireNotNull(track), requireNotNull(sourceProviderPlaylist))
                 onSourcePlaylistChanged?.invoke(); onDismiss()
             }

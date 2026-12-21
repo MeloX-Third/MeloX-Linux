@@ -92,6 +92,17 @@ class LocalProvider(
         repository.savePlaylist(current.copy(trackKeys = current.trackKeys.filterNot { it == track.id.value }))
     }
 
+    /** From a particular owned playlist row, not from a provider track's ID. */
+    suspend fun removePlaylistOccurrence(
+        playlist: melox.music.model.MusicPlaylistSummary,
+        expected: melox.library.PlaylistTrackOccurrence,
+    ): Boolean = withContext(Dispatchers.IO) {
+        require(playlist.id == expected.playlist && playlist.id == MusicResourceId(MusicSource.Local, playlist.id.value)) {
+            "The selected occurrence belongs to another playlist"
+        }
+        repository.removePlaylistOccurrence(expected)
+    }
+
     override suspend fun reorderPlaylistTrack(playlist: melox.music.model.MusicPlaylistSummary, track: MusicTrack, newIndex: Int) = withContext(Dispatchers.IO) {
         require(track.id.source == source)
         val current = requirePlaylist(playlist)
