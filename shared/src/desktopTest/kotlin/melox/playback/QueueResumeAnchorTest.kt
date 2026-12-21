@@ -64,4 +64,27 @@ class QueueResumeAnchorTest {
         seed(rows,1,"collision")
         assertEquals(0L,MeloXPlaybackQueueStore.read()?.positionMs)
     }
+
+    @Test fun nullSentinelsAreNotOccurrenceIdsAndStaleUpdatesCannotClaimThem() {
+        for (sentinel in listOf<Any>("null", JSONObject.NULL, "")) {
+            val rows=JSONArray().put(row(11,"First","unused").put("entryId",sentinel)).put(row(11,"Second","second"))
+            seed(rows,1,"null")
+            val restored=assertNotNull(MeloXPlaybackQueueStore.read())
+            assertEquals("second",restored.items[restored.index].entryId)
+            assertTrue(restored.items.first().entryId.isNotBlank() && restored.items.first().entryId != "null")
+            assertEquals(73000L,restored.positionMs)
+            MeloXPlaybackQueueStore.savePosition(0,8000,"null")
+            assertEquals(1,prefs.getInt("index",-1))
+            assertEquals(73000L,prefs.getLong("position",-1))
+        }
+    }
+
+    @Test fun removedCurrentBeyondAllSurvivorsRestartsAtTheHeadWithoutOldProgress() {
+        val rows=JSONArray().put(row(11,"First","first")).put(invalid()).put(row(11,"Second","second"))
+        seed(rows,8,"gone")
+        val restored=assertNotNull(MeloXPlaybackQueueStore.read())
+        assertEquals(0,restored.index)
+        assertEquals("first",restored.items[restored.index].entryId)
+        assertEquals(0L,restored.positionMs)
+    }
 }

@@ -30,8 +30,11 @@ internal object MeloXPlaybackQueueStore {
 
     /** Keep the identity at each raw slot; cheap position writes must not re-serialize the queue. */
     private var committedSlots: List<String?>? = null
+    // A previous serializer could store JSON null as the literal string "null".
+    private fun occurrenceId(value: String?): String? = value?.takeUnless { it.isBlank() || it == "null" }
+
     private fun slots(rows: JSONArray) = List(rows.length()) { idx ->
-        rows.optJSONObject(idx)?.optString("entryId")?.takeIf(String::isNotBlank)
+        occurrenceId(rows.optJSONObject(idx)?.optString("entryId"))
     }
 
     @Synchronized
@@ -47,15 +50,15 @@ internal object MeloXPlaybackQueueStore {
                 put("uri", playbackUri(entry))
                 put("origin", entry.origin)
                 put("originalIndex", entry.originalIndex)
-                put("entryId", entry.entryId)
+                occurrenceId(entry.entryId)?.let { put("entryId", it) }
                 entry.playlistOccurrence?.takeIf { validLocalPlaylistOccurrence(entry.song, it) }
                     ?.let { put("localPlaylistRow", localPlaylistOccurrenceToJson(it)) }
             })
         }
         getPreferences(PREFS).putValues(mapOf(QUEUE to array.toString(), INDEX to index.toString(),
             POSITION to player.currentPosition.coerceAtLeast(0L).toString(),
-            CURRENT_ENTRY to entries[index].entryId, PLAY_WHEN_READY to player.playWhenReady.toString()))
-        committedSlots=entries.map {it.entryId}
+            CURRENT_ENTRY to occurrenceId(entries[index].entryId), PLAY_WHEN_READY to player.playWhenReady.toString()))
+        committedSlots=entries.map { occurrenceId(it.entryId) }
     }
 
     @Synchronized
@@ -67,7 +70,7 @@ internal object MeloXPlaybackQueueStore {
     /** An old position sample from the decoder cannot move the checkpoint to a different queue occurrence. */
     @Synchronized
     fun savePosition(index:Int, positionMs:Long, entryId:String) {
-        if(!MeloXSettingsPreferences.boolean("playback_save_queue",true) || entryId.isBlank()) return
+        if(!MeloXSettingsPreferences.boolean("playback_save_queue",true) || occurrenceId(entryId)==null) return
         val preferences=getPreferences(PREFS)
         val layout=committedSlots ?: preferences.getString(QUEUE,null)?.let { raw ->
             runCatching {slots(JSONArray(raw))}.getOrNull()
@@ -87,7 +90,7 @@ internal object MeloXPlaybackQueueStore {
             for (rawIndex in 0 until array.length()) {
                 val value=array.optJSONObject(rawIndex) ?: continue
                 val song=songFromJson(value) ?: continue
-                val savedId=value.optString("entryId").takeIf(String::isNotBlank)
+                val savedId=occurrenceId(value.optString("entryId"))
                 add(rawIndex to QueueEntry(
                     song=song,
                     origin=value.optString("origin").ifBlank { PlaybackCommands.QUEUE_ORIGIN_BASE },
@@ -99,10 +102,10 @@ internal object MeloXPlaybackQueueStore {
         }
         if(rows.isEmpty()) return null
         val rawIndex=prefs.getInt(INDEX,0)
-        val anchor=prefs.getString(CURRENT_ENTRY,null)?.takeIf(String::isNotBlank)
+        val anchor=occurrenceId(prefs.getString(CURRENT_ENTRY,null))
         val exact=if(anchor!=null) rows.indices.filter {rows[it].second.entryId==anchor}.singleOrNull()
             else rows.indexOfFirst {it.first==rawIndex}.takeIf {it>=0}
-        val index=exact ?: rows.indexOfFirst {it.first>=rawIndex}.takeIf {it>=0} ?: rows.lastIndex
+        val index=exact ?: rows.indexOfFirst {it.first>=rawIndex}.takeIf {it>=0} ?: 0
         val duration=rows[index].second.song.durationMs.takeIf {it>0} ?: Long.MAX_VALUE
         val position=if(exact==null) 0L else prefs.getLong(POSITION,0L).coerceIn(0L,duration)
         return MeloXPersistedQueue(rows.map {it.second},index,position,prefs.getBoolean(PLAY_WHEN_READY,false))
