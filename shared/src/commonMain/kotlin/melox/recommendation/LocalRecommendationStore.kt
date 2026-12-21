@@ -241,13 +241,19 @@ object LocalRecommendationStore {
         buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
-                val source = MusicSource.fromStorageValue(item.getString("source"))
+                // Historical records omit nullable artwork. An invalid row is not a reason to
+                // discard the rest or to attribute an unknown service's row to another source.
+                fun field(name: String): String? = (item.opt(name) as? String)?.takeIf(String::isNotBlank)
+                val source = MusicSource.entries.firstOrNull { it.storageValue == field("source") } ?: continue
+                val id = field("id") ?: continue
+                val title = field("title") ?: continue
+                val artist = field("artist").orEmpty()
                 add(MusicTrack(
-                    id = MusicResourceId(source, item.getString("id")),
-                    title = item.getString("title"),
-                    artists = listOf(MusicArtistRef(name = item.getString("artist"))),
-                    artworkUrl = item.getString("artwork").takeIf(String::isNotBlank),
-                    durationMs = item.getLong("durationMs").takeIf { it > 0L },
+                    id = MusicResourceId(source, id),
+                    title = title,
+                    artists = listOf(MusicArtistRef(name = artist)),
+                    artworkUrl = field("artwork"),
+                    durationMs = item.optLong("durationMs", 0L).takeIf { it > 0L },
                     availability = TrackAvailability.Playable,
                 ))
             }
