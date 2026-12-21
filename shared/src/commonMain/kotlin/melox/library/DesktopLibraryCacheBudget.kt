@@ -9,7 +9,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
  * catalogue and playlist metadata only. Unknown files (including in-progress writes) are not ours. */
 internal object DesktopLibraryCacheBudget {
     private val playlist = Regex("""playlist_-?[0-9]+\.json""")
-    private val browsing = Regex("""(?:home|explore)_[0-9a-fA-F]+\.json""")
+    private val browsing = Regex("""(?:home_[0-9a-fA-F]+|explore_(?:[0-9a-fA-F]+|-[0-9]+))\.json""")
     private const val MiB = 1024L * 1024L
 
     fun applyTo(directory: File) {
