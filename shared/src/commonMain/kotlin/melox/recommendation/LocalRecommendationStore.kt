@@ -65,6 +65,22 @@ object LocalRecommendationStore {
     internal fun playbackConsent(): LocalPlaybackConsent? =
         if (isAlgorithmEnabled() && hasPersonalizationConsent() && consentAt() > 0L) LocalPlaybackConsent(consentGeneration) else null
 
+    /** Read-only facade for the desktop Home module. Raw observations and consent tokens remain private to shared. */
+    class HomeRecommendations internal constructor(private val permit: LocalPlaybackConsent) {
+        fun isCurrent(): Boolean = isCurrentPersonalization(permit)
+
+        fun rank(catalogue: List<MusicTrack>): List<MusicTrack> {
+            val ranked = localPlaybackRanking(catalogue, localPlaybackTallies(permit))
+            return if (isCurrent()) ranked else emptyList()
+        }
+
+        // Re-reading the same consent generation must not reset an already-visible carousel.
+        override fun equals(other: Any?): Boolean = other is HomeRecommendations && permit == other.permit
+        override fun hashCode(): Int = permit.hashCode()
+    }
+
+    fun openHomeRecommendations(): HomeRecommendations? = playbackConsent()?.let(::HomeRecommendations)
+
     /** Compose root navigation should observe consent changes, not the playback counters. */
     @Synchronized
     internal fun localHomePersonalizationAllowed(): Boolean =

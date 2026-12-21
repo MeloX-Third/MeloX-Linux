@@ -120,15 +120,15 @@ internal fun DesktopSonifyHome(
     val recommendationStore = melox.recommendation.LocalRecommendationStore
     val revision by recommendationStore.personalizationRevision.collectAsState()
     val consent = remember(poolScope, revision) {
-        if (poolScope?.source == MusicSource.Local) recommendationStore.playbackConsent() else null
+        if (poolScope?.source == MusicSource.Local) recommendationStore.openHomeRecommendations() else null
     }
     var personalized by remember(consent, local) { mutableStateOf<List<MusicTrack>>(emptyList()) }
     LaunchedEffect(consent, revision, local) {
         if (consent != null && local.isNotEmpty()) {
             val ranked = withContext(Dispatchers.IO) {
-                melox.recommendation.localPlaybackRanking(local, recommendationStore.localPlaybackTallies(consent))
+                consent.rank(local)
             }
-            if (recommendationStore.isCurrentPersonalization(consent)) personalized = ranked
+            if (consent.isCurrent()) personalized = ranked
         }
     }
     val personalizedCardsReady = consent != null && personalized.isNotEmpty()
@@ -166,7 +166,7 @@ internal fun DesktopSonifyHome(
                                 val track = recommendations[index]
                                 SonifyCard(SonifyHomeCard(track.title, track.artists.joinToString(" / ") { it.name }, track.artworkUrl, album = track.album?.name) onCard@{
                                     if (poolScope?.source == MusicSource.Local &&
-                                        (consent == null || !recommendationStore.isCurrentPersonalization(consent))) return@onCard
+                                        (consent == null || !consent.isCurrent())) return@onCard
                                     if (fixturePlay != null) fixturePlay(track)
                                     else melox.playback.ProviderPlaybackCommands.playQueue(recommendations, track.id)
                                 }, Modifier.width(heroWidth).testTag("sonify-home-recommendation"), hero = true)
