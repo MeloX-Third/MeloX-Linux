@@ -25,6 +25,25 @@ class ContentLayoutRestorationTest {
         assertTrue(MeloXSettingsPreferences.boolean("placement_cloud_tab"))
     }
 
+    @Test fun localCatalogueHomeRequiresAnExplicitTabChoiceWithoutPersonalization() {
+        val source = MusicSource.Local
+        DesktopPageAppearancePreference.select(DesktopPageAppearance.MeloX)
+        assertFalse(MeloXContentLayout.rootPageAvailable(source, "Home"), "Do not silently add a Local tab")
+
+        MeloXSettingsPreferences.setBoolean("tab_home", true)
+        assertTrue(MeloXContentLayout.rootPageAvailable(source, "Home"))
+
+        DesktopPageAppearancePreference.select(DesktopPageAppearance.Sonify)
+        MeloXSettingsPreferences.initializeCritical()
+        assertTrue(MeloXContentLayout.rootPageAvailable(source, "Home"), "Explicit choice survives appearance and reload")
+
+        MeloXSettingsPreferences.setBoolean("tab_home", false)
+        assertFalse(MeloXContentLayout.rootPageAvailable(source, "Home"))
+        DesktopPageAppearancePreference.select(DesktopPageAppearance.MeloX)
+        MeloXSettingsPreferences.initializeCritical()
+        assertFalse(MeloXContentLayout.rootPageAvailable(source, "Home"), "Explicitly hiding Home survives reload")
+    }
+
     @Test fun persistedTabOrderAndPlacementSurviveCriticalThenFullStartupWithoutLosingSettings() {
         MeloXSettingsPreferences.setString("tab_order", "Cloud,Library,Settings,Home,Explore,Downloads,Podcasts")
         MeloXSettingsPreferences.setBoolean("placement_cloud_tab", true)
