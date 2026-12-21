@@ -86,11 +86,16 @@ class DesktopPlaylistTransfer(
             TrackRead(detail.songs.map { TransferTrack(it.id.toString(), it.name, it.artists.substringBefore(" / "), it.durationMs, it.isrc) }, true)
         } else {
             val provider = registry.require(source) as PlaylistCapability
+            val end = legacyTransferEnd(source)
             val read = if (provider is PlaylistTransferCatalogCapability) {
                 verifiedTransferCatalog(list, provider, guard)
-            } else inspectLegacyTransferCatalog(list, legacyTransferEnd(source), guard) { page, size ->
-                val result = provider.playlistDetail(list, page, size)
-                LegacyPlaylistPage(result.summary, result.tracks, result.total, null)
+            } else inspectLegacyTransferCatalog(list, end, guard) { page, size ->
+                val snapshot = if (end == LegacyPlaylistEnd.OneSnapshot && provider is PlaylistTransferSnapshotCapability) {
+                    check(page == 1)
+                    provider.transferPlaylistSnapshot(list)
+                } else null
+                val result = snapshot?.detail ?: provider.playlistDetail(list, page, size)
+                LegacyPlaylistPage(result.summary, result.tracks, result.total, snapshot?.reportsUnreadMembers)
             }
             guard()
             TrackRead(read.tracks.map {

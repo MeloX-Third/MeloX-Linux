@@ -1,5 +1,6 @@
 package melox.music.migration
 
+import melox.music.model.MusicPlaylistDetail
 import melox.music.model.MusicPlaylistSummary
 import melox.music.model.MusicResourceId
 import melox.music.model.MusicTrack
@@ -11,6 +12,16 @@ import melox.music.model.MusicTrack
 interface PlaylistTransferCatalogCapability {
     suspend fun transferCatalogPage(playlist: MusicPlaylistSummary, offset: Int, limit: Int): TransferCatalogPage
 }
+
+/** Optional evidence from the single detail response, not a pageable catalog capability. */
+interface PlaylistTransferSnapshotCapability {
+    suspend fun transferPlaylistSnapshot(playlist: MusicPlaylistSummary): PlaylistTransferSnapshot
+}
+
+data class PlaylistTransferSnapshot(
+    val detail: MusicPlaylistDetail,
+    val reportsUnreadMembers: Boolean,
+)
 
 data class TransferCatalogEntry(
     val memberId: String,
@@ -199,7 +210,9 @@ internal suspend fun inspectLegacyTransferCatalog(
         }
         if (evidence == LegacyPlaylistEnd.OneSnapshot) {
             // This platform's reader ignores the requested page. Re-reading cannot prove a continuation.
-            return TransferCatalogRead(tracks.toList(), complete = expected == n)
+            // A listed count can be stale. It cannot override a positive indication
+            // from this snapshot that further members were not included.
+            return TransferCatalogRead(tracks.toList(), complete = expected == n && page.hasMore != true)
         }
         val fromCount = expected?.let {
             playlistProof(n <= it, PLAYLIST_READ_COUNT_CHANGED)
