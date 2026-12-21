@@ -1,6 +1,7 @@
 package melox.ui.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,8 +21,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import melox.model.SearchSong
@@ -35,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.theme.MeloXDesktopTextFontFamily
+import melox.ui.screens.MeloXBrowseArtworkImage
 import kotlin.math.floor
 
 /**
@@ -94,7 +98,7 @@ internal fun MeloXDesktopSearchScaffold(
                 modifier = Modifier.fillMaxWidth().testTag("desktop-search-source-failures").padding(horizontal = 34.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             if (query.isNotEmpty()) {
-                DesktopSearchKindPicker(kinds.filter { it != MeloXSearchKind.Users }, kind, onKind)
+                DesktopSearchKindPicker(kinds, kind, onKind)
                 HorizontalDivider(thickness = .5.dp)
             }
             localSearchPager?.invoke()
@@ -104,6 +108,9 @@ internal fun MeloXDesktopSearchScaffold(
                     loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
+                    !searched && kind == MeloXSearchKind.Users && query.isNotBlank() -> DesktopSearchUnavailable(
+                        desktopPeopleLabel(), desktopPeopleSubmitHint(),
+                    )
                     !searched && idleHistory != null -> idleHistory()
                     !searched -> DesktopSearchUnavailable(desktopString("ui.desktop.search.empty.title"),
                         desktopString(searchCopy.idleKey))
@@ -190,7 +197,8 @@ private fun DesktopSearchKindPicker(kinds: List<MeloXSearchKind>, selected: Melo
                 Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
                     .background(if (kind == selected) MaterialTheme.colorScheme.surface else Color.Transparent)
                     .clickable { onKind(kind) }.testTag("search-kind-${kind.name.lowercase()}"), contentAlignment = Alignment.Center) {
-                    Text(desktopString("ui.search.kind.${kind.name.lowercase()}"), fontSize = 12.sp, maxLines = 1)
+                    Text(if (kind == MeloXSearchKind.Users) desktopPeopleLabel()
+                        else desktopString("ui.search.kind.${kind.name.lowercase()}"), fontSize = 12.sp, maxLines = 1)
                 }
             }
         }
@@ -258,13 +266,52 @@ private fun DesktopSearchMediaGrid(items: List<MeloXSearchMediaItem>, kind: Melo
             itemsIndexed(items.chunked(count), key = { _, row -> "${row.first().kind}:${row.first().id}" }) { _, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     row.forEach { item ->
-                        DesktopHomeMediaCard(item.title, item.subtitle, item.artworkUrl, width,
+                        if (item.kind == MeloXSearchKind.Users) {
+                            DesktopSearchUserCard(item, width) { onOpen(item) }
+                        } else DesktopHomeMediaCard(item.title, item.subtitle, item.artworkUrl, width,
                             "desktop-search-result:${item.kind.name}:${item.id}", item.trackCount.toLong(),
                             onOpen = { onOpen(item) }, isCircular = kind == MeloXSearchKind.Artists)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopSearchUserCard(item: MeloXSearchMediaItem, width: Dp, onOpen: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    var focused by remember(item.id) { mutableStateOf(false) }
+    Column(Modifier.width(width).clip(shape)
+        .testTag("desktop-search-result:Users:${item.id}").onFocusChanged { focused = it.isFocused }
+        .border(1.dp, if (focused) colors.primary else Color.Transparent, shape)
+        .clickable(role = Role.Button, onClick = onOpen).padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        MeloXBrowseArtworkImage(item.artworkUrl, colors.surfaceVariant,
+            Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape))
+        Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (item.subtitle.isNotEmpty()) Text(item.subtitle, fontSize = 12.sp, color = colors.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun desktopPeopleLabel(): String = melox.settings.MeloXAppLanguage.locale.let { locale ->
+    when (locale.language) {
+        "zh" -> if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) "使用者" else "用户"
+        "ja" -> "ユーザー"
+        "tr" -> "Kullanıcılar"
+        else -> "Users"
+    }
+}
+
+private fun desktopPeopleSubmitHint(): String = melox.settings.MeloXAppLanguage.locale.let { locale ->
+    when (locale.language) {
+        "zh" -> if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO"))
+            "按 Enter 搜尋網易雲音樂使用者。" else "按 Enter 搜索网易云音乐用户。"
+        "ja" -> "Enter キーで NetEase Cloud Music のユーザーを検索します。"
+        "tr" -> "NetEase Cloud Music kullanıcılarını aramak için Enter tuşuna basın."
+        else -> "Press Enter to search NetEase Cloud Music users."
     }
 }
 
