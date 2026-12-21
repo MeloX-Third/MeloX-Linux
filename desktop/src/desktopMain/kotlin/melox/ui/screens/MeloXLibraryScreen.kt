@@ -166,6 +166,10 @@ private fun LibrarySourceContent(navState: MeloXNavState?, requestedPage: String
     var loading by remember(source, session.cookie, accountRevision) { mutableStateOf(source != MusicSource.Netease) }
     var errorMessage by remember(source, session.cookie, accountRevision) { mutableStateOf<String?>(null) }
     val playlistListState = rememberLazyListState()
+    val netEaseRevision by NeteaseSessionStore.revision.collectAsState()
+    val removeGateway = rememberLibraryPlaylistGateway(session.profile?.userId, netEaseRevision, session.cookie,
+        source == MusicSource.Netease && selectedPage == MeloXLibraryPage.Playlists && selectedPlaylist == null)
+    var removingPlaylist by remember(source, selectedPage, selectedPlaylist, removeGateway) { mutableStateOf<PlaylistRemovalConsent?>(null) }
 
     suspend fun refreshLibrary() {
         loading = true
@@ -494,13 +498,19 @@ private fun LibrarySourceContent(navState: MeloXNavState?, requestedPage: String
                                 },
                             )
 
-                            MeloXLibraryPage.Playlists -> MeloXLibraryPlaylistsPage(
-                                playlists = data.playlists,
-                                onPlaylistClick = { selectedPlaylist = it },
-                                listState = playlistListState,
-                                sharedTransitionScope = sharedScope,
-                                animatedVisibilityScope = playlistTransitionVisibilityScope,
-                            )
+                            MeloXLibraryPage.Playlists -> {
+                                val account = removeGateway.account()
+                                val catalog = remember(data.playlists, data.likedPlaylistId) { PlaylistRemovalCatalog(data.playlists, data.likedPlaylistId) }
+                                MeloXLibraryPlaylistsPage(
+                                    playlists = data.playlists,
+                                    onPlaylistClick = { selectedPlaylist = it },
+                                    removalFor = { candidate -> catalog.actionFor(account, candidate.id) },
+                                    onRemovePlaylist = { removingPlaylist = it },
+                                    listState = playlistListState,
+                                    sharedTransitionScope = sharedScope,
+                                    animatedVisibilityScope = playlistTransitionVisibilityScope,
+                                )
+                            }
 
                             MeloXLibraryPage.Podcasts -> Box(
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -563,6 +573,23 @@ private fun LibrarySourceContent(navState: MeloXNavState?, requestedPage: String
                 }
             }
         }
+    }
+    removingPlaylist?.let { consent ->
+        NeteasePlaylistRemovalDialog(consent, removeGateway,
+            onDismiss = { removingPlaylist = null },
+            onRemoved = {
+                removingPlaylist = null
+                val updated = snapshot?.let { old -> old.copy(playlists = old.playlists.filterNot { it.id == consent.playlistId }) }
+                if (updated != null) snapshot = updated
+                scope.launch {
+                    if (removeGateway.account() == consent.account && updated != null) {
+                        try { cache.saveSnapshot(consent.account.userId, updated) }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* A failed local cache write must not repeat the removal. */ }
+                    }
+                    if (removeGateway.account() == consent.account) refreshLibrary()
+                }
+            })
     }
 }
 
@@ -916,9 +943,11 @@ internal fun MeloXLibraryTrackRow(
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun MeloXLibraryPlaylistsPage(
+internal fun MeloXLibraryPlaylistsPage(
     playlists: List<NeteasePlaylistSummary>,
     onPlaylistClick: (NeteasePlaylistSummary) -> Unit,
+    removalFor: (NeteasePlaylistSummary) -> PlaylistRemovalConsent? = { null },
+    onRemovePlaylist: (PlaylistRemovalConsent) -> Unit = {},
     listState: LazyListState,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -1001,11 +1030,16 @@ private fun MeloXLibraryPlaylistsPage(
                         color = MeloXColors.pageOnBackground().copy(alpha = 0.48f),
                     )
                 }
-                MeloXSymbolIcon(
-                    melox.ui.foundation.MeloXSymbol.ChevronRight,
-                    size = 15,
-                    color = MeloXColors.pageOnBackground().copy(alpha = 0.40f),
-                )
+                val consent = removalFor(playlist)
+                if (consent != null) {
+                    LibraryPlaylistRemovalButton(consent, "library-remove:${playlist.id}", onRemovePlaylist)
+                } else {
+                    MeloXSymbolIcon(
+                        melox.ui.foundation.MeloXSymbol.ChevronRight,
+                        size = 15,
+                        color = MeloXColors.pageOnBackground().copy(alpha = 0.40f),
+                    )
+                }
             }
             MeloXInsetDivider(leading = 84.dp)
         }

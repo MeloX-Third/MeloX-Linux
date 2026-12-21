@@ -26,10 +26,16 @@ import melox.playback.PlaybackCommands
 import melox.ui.navigation.MeloXCollectionLaunchBus
 import melox.ui.navigation.MeloXCollectionTarget
 import melox.ui.screens.PlaylistDetailScreen
+import melox.ui.screens.LibraryPlaylistRemovalButton
+import melox.ui.screens.PlaylistRemovalCatalog
+import melox.ui.screens.PlaylistRemovalConsent
+import melox.ui.screens.rememberLibraryPlaylistGateway
+import melox.ui.screens.NeteasePlaylistRemovalDialog
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import kotlin.math.floor
 
-private data class DesktopLibraryCard(val id: Long, val title: String, val subtitle: String, val artwork: String?, val open: () -> Unit)
+private data class DesktopLibraryCard(val id: Long, val title: String, val subtitle: String, val artwork: String?,
+    val playlist: NeteasePlaylistSummary? = null, val open: () -> Unit)
 
 /** Non-NetEase providers keep the Mac grid/list structure with their real playlists. */
 @Composable
@@ -95,6 +101,8 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
     var songs by remember(section, cookie, revision) { mutableStateOf<List<SearchSong>>(emptyList()) }
     var cards by remember(section, cookie, revision) { mutableStateOf<List<DesktopLibraryCard>>(emptyList()) }
     var playlist by remember(section, cookie, revision) { mutableStateOf<NeteasePlaylistSummary?>(null) }
+    val removeGateway = rememberLibraryPlaylistGateway(session.profile?.userId, revision, cookie, section == "Playlists" && playlist == null)
+    var removingPlaylist by remember(section, playlist, removeGateway) { mutableStateOf<PlaylistRemovalConsent?>(null) }
     var podcast by remember(section, cookie, revision) { mutableStateOf<MeloXPodcast?>(null) }
     var loading by remember(section, cookie, revision) { mutableStateOf(session.isLoggedIn) }
     var error by remember(section, cookie, revision) { mutableStateOf<String?>(null) }
@@ -131,7 +139,12 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
                         val user = session.profile?.userId
                             ?: throw java.io.IOException(session.errorMessage ?: desktopString("ui.desktop.library.sign_in_message"))
                         if (section == "Playlists") {
-                            cards = client.userPlaylists(user).map { value -> DesktopLibraryCard(value.id, value.name, value.creatorName, value.coverUrl) { playlist = value } }
+                            val playlists = client.userPlaylists(user)
+                            currentCoroutineContext().ensureActive()
+                            if (NeteaseSessionStore.revision.value != revision || NeteaseSessionStore.readCookie() != cookie) {
+                                throw CancellationException("Library account changed")
+                            }
+                            cards = playlists.map { value -> DesktopLibraryCard(value.id, value.name, value.creatorName, value.coverUrl, value) { playlist = value } }
                         } else {
                             val favorites = NeteaseLibraryClient(cookieProvider = {
                                 cookie.takeIf { NeteaseSessionStore.revision.value == revision }.orEmpty()
@@ -174,8 +187,15 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
                 else -> BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val count = floor((maxWidth.value + 20) / 165).toInt().coerceAtLeast(1)
                     val width = ((maxWidth.value - (count - 1) * 20) / count).coerceAtMost(205f).dp
+                    val account = removeGateway.account()
+                    val catalog = remember(cards) { PlaylistRemovalCatalog(cards.mapNotNull { it.playlist }) }
                     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) { cards.chunked(count).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        row.forEach { card -> DesktopHomeMediaCard(card.title, card.subtitle, card.artwork, width, "desktop-library-card:${card.id}", onOpen = card.open, isCircular = section == "Artists") }
+                        row.forEach { card ->
+                            val value = card.playlist
+                            if (value != null) DesktopLibraryPlaylistCard(value, width, card.open,
+                                removal = catalog.actionFor(account, value.id), onRemove = { removingPlaylist = it })
+                            else DesktopHomeMediaCard(card.title, card.subtitle, card.artwork, width, "desktop-library-card:${card.id}", onOpen = card.open, isCircular = section == "Artists")
+                        }
                     } } }
                 }
             }
@@ -190,5 +210,30 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
             catch (failure: Exception) { error = failure.message ?: desktopString("ui.error.unknown") }
             finally { busy = false }
         }
+    }
+    removingPlaylist?.let { consent ->
+        NeteasePlaylistRemovalDialog(consent, removeGateway,
+            onDismiss = { removingPlaylist = null },
+            onRemoved = {
+                removingPlaylist = null
+                cards = cards.filterNot { it.id == consent.playlistId }
+                refresh++
+            })
+    }
+}
+
+
+@Composable
+internal fun DesktopLibraryPlaylistCard(
+    playlist: NeteasePlaylistSummary,
+    width: androidx.compose.ui.unit.Dp,
+    onOpen: () -> Unit,
+    removal: PlaylistRemovalConsent? = null,
+    onRemove: (PlaylistRemovalConsent) -> Unit = {},
+) {
+    Column(Modifier.width(width)) {
+        DesktopHomeMediaCard(playlist.name, playlist.creatorName, playlist.coverUrl, width,
+            "desktop-library-card:${playlist.id}", onOpen = onOpen)
+        if (removal != null) LibraryPlaylistRemovalButton(removal, "desktop-library-remove:${playlist.id}", onRemove)
     }
 }
