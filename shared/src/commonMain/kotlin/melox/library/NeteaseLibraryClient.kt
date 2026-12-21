@@ -56,12 +56,18 @@ class NeteaseLibraryClient(
         userPlaylistsBlocking(userId, owner = currentCoroutineContext()[Job])
     }
 
-    suspend fun likedSongs(userId: Long): List<SearchSong> = withContext(Dispatchers.IO) {
+    suspend fun likedSongs(userId: Long): List<SearchSong> = readOrderedLibraryFavorites(userId).songs
+
+    /** For caching: a successful metadata read alone does not prove authoritative favorite order. */
+    suspend fun readOrderedLibraryFavorites(userId: Long): NeteaseLibraryFavoriteView = withContext(Dispatchers.IO) {
         val guard = favoriteSessionGuard(cookieProvider)
         val owner = currentCoroutineContext()[Job]
-        resolveFavorites(userId, owner, guard) {
+        var favoritePlaylistId: Long? = null
+        val result = resolveFavorites(userId, owner, guard) {
             userPlaylistsBlocking(userId, owner = owner).explicitFavoritePlaylist(userId)
-        }.songs
+                .also { favoritePlaylistId = it?.id }
+        }
+        NeteaseLibraryFavoriteView(result.songs, result.verifiedOrder, favoritePlaylistId)
     }
 
     private fun resolveFavorites(

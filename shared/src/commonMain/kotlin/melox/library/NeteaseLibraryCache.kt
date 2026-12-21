@@ -4,6 +4,8 @@ import melox.platform.meloXDataDir
 import melox.model.SearchSong
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,19 +13,60 @@ import org.json.JSONObject
 /** Persistent metadata cache with one network refresh per cold-start process. */
 class NeteaseLibraryCache(private val directory: File = File(meloXDataDir(), "netease_library_cache")) {
 
-    suspend fun loadSnapshot(userId: Long): NeteaseLibrarySnapshot? = readJson(
-        file = File(directory, "library_$userId.json"),
-        decode = ::decodeSnapshot,
-    )
+    suspend fun loadSnapshot(userId: Long): NeteaseLibrarySnapshot? =
+        snapshotWrites.withLock { loadSnapshotWhileLocked(userId) }
+
+    private fun snapshotFile(userId: Long) = File(directory, "library_$userId.json")
+
+    private suspend fun loadSnapshotWhileLocked(userId: Long): NeteaseLibrarySnapshot? =
+        readJson(snapshotFile(userId), ::decodeSnapshot)
 
     suspend fun saveSnapshot(userId: Long, snapshot: NeteaseLibrarySnapshot) {
-        writeJson(File(directory, "library_$userId.json")) { encodeSnapshot(snapshot) }
+        snapshotWrites.withLock { writeJson(snapshotFile(userId)) { encodeSnapshot(snapshot) } }
     }
 
     /** A transient order-source failure must not replace a verified offline snapshot. */
     suspend fun saveRefreshedSnapshot(userId: Long, snapshot: NeteaseLibrarySnapshot) {
-        if (snapshot.favoriteOrderedIds == null && loadSnapshot(userId)?.favoriteOrderedIds != null) return
-        saveSnapshot(userId, snapshot)
+        snapshotWrites.withLock {
+            if (snapshot.favoriteOrderedIds == null && loadSnapshotWhileLocked(userId)?.favoriteOrderedIds != null) return
+            writeJson(snapshotFile(userId)) { encodeSnapshot(snapshot) }
+        }
+    }
+
+    /**
+     * The wide screen requests only the visible section. It must not manufacture a full snapshot
+     * or extend the lifetime of untouched history, favorites, or playlists by refreshing one field.
+     */
+    suspend fun updateExistingLibrarySnapshot(
+        userId: Long,
+        checkOwner: () -> Unit,
+        update: (NeteaseLibrarySnapshot) -> NeteaseLibrarySnapshot,
+    ) = withContext(Dispatchers.IO) {
+        checkOwner()
+        snapshotWrites.withLock {
+            checkOwner()
+            val file = snapshotFile(userId)
+            val originalTimestamp = file.lastModified()
+            val original = loadSnapshotWhileLocked(userId) ?: return@withLock
+            val next = update(original)
+            if (original == next) return@withLock
+            // The cache's normal writer and budget remain authoritative. Other legacy section
+            // readers keep the same total snapshot age as before this partial update.
+            val encoded = encodeSnapshot(next)
+            val temporary = File.createTempFile(file.name + ".", ".tmp", directory)
+            try {
+                temporary.writeText(encoded.toString())
+                if (originalTimestamp <= 0 || !temporary.setLastModified(originalTimestamp)) return@withLock
+                checkOwner()
+                try {
+                    java.nio.file.Files.move(temporary.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    // Keep the previous snapshot intact if we cannot uphold this guarded replacement.
+                    return@withLock
+                }
+            } finally { temporary.delete() }
+        }
     }
 
     suspend fun loadPlaylistDetail(playlistId: Long): NeteasePlaylistDetail? = readJson(
@@ -99,6 +142,7 @@ class NeteaseLibraryCache(private val directory: File = File(meloXDataDir(), "ne
     private fun pruneCache() = DesktopLibraryCacheBudget.applyTo(directory)
 
     companion object {
+        private val snapshotWrites = Mutex()
         private val refreshedLibraries = mutableSetOf<Long>()
         private val refreshedPlaylists = mutableSetOf<Long>()
         private val refreshedHomes = mutableSetOf<String>()

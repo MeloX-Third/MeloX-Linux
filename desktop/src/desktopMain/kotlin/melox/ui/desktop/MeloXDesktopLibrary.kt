@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import melox.account.NeteaseSessionStore
 import melox.account.rememberNeteaseSessionStore
+import melox.library.NeteaseLibraryCache
 import melox.library.NeteaseLibraryClient
 import melox.library.NeteasePlaylistSummary
 import melox.model.SearchSong
@@ -93,31 +94,44 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
     val session = rememberNeteaseSessionStore()
     val revision by NeteaseSessionStore.revision.collectAsState()
     val section = page ?: "Songs"
+    val identityRevision by NeteaseSessionStore.libraryIdentityRevision.collectAsState()
+    val identityKey = if (section in setOf("Songs", "Playlists")) identityRevision else 0L
     val cookie = remember(revision) { NeteaseSessionStore.readCookie() }
     val client = remember(cookie) { NeteaseLibraryClient(cookieProvider = { cookie }) }
+    val cache = remember { NeteaseLibraryCache() }
     val details = remember(cookie) { NeteaseCollectionDetailsClient({ cookie }) }
     val universal = remember(cookie) { NeteaseUniversalSearchClient(cookieProvider = { cookie }) }
     val operations = remember(cookie) { NeteaseMusicOperationsClient(cookieProvider = { cookie }) }
-    var songs by remember(section, cookie, revision) { mutableStateOf<List<SearchSong>>(emptyList()) }
-    var cards by remember(section, cookie, revision) { mutableStateOf<List<DesktopLibraryCard>>(emptyList()) }
-    var playlist by remember(section, cookie, revision) { mutableStateOf<NeteasePlaylistSummary?>(null) }
-    val removeGateway = rememberLibraryPlaylistGateway(session.profile?.userId, revision, cookie, section == "Playlists" && playlist == null)
-    var removingPlaylist by remember(section, playlist, removeGateway) { mutableStateOf<PlaylistRemovalConsent?>(null) }
-    var podcast by remember(section, cookie, revision) { mutableStateOf<MeloXPodcast?>(null) }
-    var loading by remember(section, cookie, revision) { mutableStateOf(session.isLoggedIn) }
-    var error by remember(section, cookie, revision) { mutableStateOf<String?>(null) }
+    var songs by remember(section, cookie, revision, identityKey) { mutableStateOf<List<SearchSong>>(emptyList()) }
+    var cards by remember(section, cookie, revision, identityKey) { mutableStateOf<List<DesktopLibraryCard>>(emptyList()) }
+    var playlist by remember(section, cookie, revision, identityKey) { mutableStateOf<NeteasePlaylistSummary?>(null) }
+    var podcast by remember(section, cookie, revision, identityKey) { mutableStateOf<MeloXPodcast?>(null) }
+    var loading by remember(section, cookie, revision, identityKey) { mutableStateOf(session.isLoggedIn) }
+    var error by remember(section, cookie, revision, identityKey) { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    var creating by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var offlineRows by remember(section, cookie, revision, identityKey) { mutableStateOf<List<Pair<String, String>>?>(null) }
+    val playlistOwner = remember(section, cookie, revision, identityKey) {
+        if (section == "Playlists") verifiedWideLibraryOwner(cookie, revision) else null
+    }
+    val removeGateway = rememberLibraryPlaylistGateway(playlistOwner?.userId, revision, cookie,
+        section == "Playlists" && playlist == null && offlineRows == null && !loading && error == null)
+    var removingPlaylist by remember(section, playlist, removeGateway) { mutableStateOf<PlaylistRemovalConsent?>(null) }
+    var creating by remember(cookie, revision, identityKey) { mutableStateOf(false) }
+    var busy by remember(cookie, revision, identityKey) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val title = when (section) {
         "Playlists" -> "ui.navigation.library.liked_playlists"; "Albums" -> "ui.navigation.library.liked_albums"
         "Artists" -> "ui.library.artists.title"; "Podcasts" -> "ui.navigation.library.podcasts"
         "History" -> "ui.navigation.library.history"; else -> "ui.navigation.library.liked_songs"
     }
-    LaunchedEffect(section, cookie, revision, refresh) {
+    LaunchedEffect(section, cookie, revision, identityKey, refresh) {
         session.reloadFromStorage()
-        if (!NeteaseSessionStore.containsMusicU(cookie) || section in setOf("Cloud", "Downloads")) {
+        if (!NeteaseSessionStore.containsMusicU(cookie)) {
+            if (revision == NeteaseSessionStore.revision.value) recentWideLibrary.bind(null)
+            loading = false
+            return@LaunchedEffect
+        }
+        if (section in setOf("Cloud", "Downloads")) {
             loading = false
             return@LaunchedEffect
         }
@@ -127,40 +141,67 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
                 "Albums" -> cards = details.subscribedAlbums().map { album -> DesktopLibraryCard(album.id, album.name, album.artistText, album.artworkUrl) { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Album(album.id, album.name)) } }
                 "Artists" -> cards = details.subscribedArtists().map { artist -> DesktopLibraryCard(artist.id, artist.name, artist.aliases.joinToString(" / "), artist.artworkUrl) { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Artist(artist.id)) } }
                 "Podcasts" -> cards = universal.subscribedPodcasts().map { value -> DesktopLibraryCard(value.id, value.name, value.host?.nickname.orEmpty(), value.artworkUrl) { podcast = value } }
+                "History" -> songs = client.recentSongs()
                 else -> {
-                    if (section == "History") {
-                        songs = client.recentSongs()
-                    } else {
+                    if (verifiedWideLibraryOwner(cookie, revision) == null) {
                         session.refreshProfile()
                         currentCoroutineContext().ensureActive()
-                        if (NeteaseSessionStore.revision.value != revision || NeteaseSessionStore.readCookie() != cookie) {
-                            throw CancellationException("Library account changed")
-                        }
-                        val user = session.profile?.userId
-                            ?: throw java.io.IOException(session.errorMessage ?: desktopString("ui.desktop.library.sign_in_message"))
-                        if (section == "Playlists") {
-                            val playlists = client.userPlaylists(user)
-                            currentCoroutineContext().ensureActive()
-                            if (NeteaseSessionStore.revision.value != revision || NeteaseSessionStore.readCookie() != cookie) {
-                                throw CancellationException("Library account changed")
-                            }
-                            cards = playlists.map { value -> DesktopLibraryCard(value.id, value.name, value.creatorName, value.coverUrl, value) { playlist = value } }
-                        } else {
-                            val favorites = NeteaseLibraryClient(cookieProvider = {
-                                cookie.takeIf { NeteaseSessionStore.revision.value == revision }.orEmpty()
-                            }).likedSongs(user)
-                            currentCoroutineContext().ensureActive()
-                            if (NeteaseSessionStore.revision.value != revision || NeteaseSessionStore.readCookie() != cookie) {
-                                throw CancellationException("Library account changed")
-                            }
-                            songs = favorites
+                    }
+                    if (NeteaseSessionStore.revision.value != revision || NeteaseSessionStore.readCookie() != cookie) {
+                        throw CancellationException("Library account changed")
+                    }
+                    val owner = verifiedWideLibraryOwner(cookie, revision)
+                        ?: throw java.io.IOException(desktopString("ui.desktop.library.sign_in_message"))
+                    fun checkOwner() = requireWideLibraryOwner(owner, cookie)
+                    checkOwner()
+                    recentWideLibrary.bind(owner)
+                    val stored = cache.loadSnapshot(owner.userId)
+                    currentCoroutineContext().ensureActive()
+                    checkOwner()
+                    val personalClient = NeteaseLibraryClient(cookieProvider = {
+                        cookie.takeIf { verifiedWideLibraryOwner(cookie, revision) == owner }.orEmpty()
+                    })
+                    if (section == "Playlists") {
+                        val saved = recentWideLibrary.playlists(owner)
+                            ?: stored?.playlists?.let { recentWideLibrary.filterPlaylists(owner, it) }
+                        offlineRows = saved?.map { it.name to it.creatorName }
+                        val fresh = personalClient.userPlaylists(owner.userId)
+                        currentCoroutineContext().ensureActive()
+                        checkOwner()
+                        val available = recentWideLibrary.recordPlaylists(owner, fresh)
+                        cards = available.map { value -> DesktopLibraryCard(value.id, value.name, value.creatorName, value.coverUrl, value) { playlist = value } }
+                        offlineRows = null
+                        try { cache.updateExistingLibrarySnapshot(owner.userId, ::checkOwner) { it.copy(playlists = available) } }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* Keep the confirmed live result; local cache update is best effort. */ }
+                    } else {
+                        val saved = recentWideLibrary.favorites(owner) ?: stored?.savedWideFavorites()
+                        offlineRows = saved?.songs?.map { it.name to it.artists }
+                        val fresh = personalClient.readOrderedLibraryFavorites(owner.userId)
+                        currentCoroutineContext().ensureActive()
+                        checkOwner()
+                        val available = retainWideFavoriteOrder(fresh, saved)
+                        recentWideLibrary.recordFavorites(owner, available)
+                        songs = available.songs
+                        offlineRows = null
+                        if (available.verifiedOrder != null && available.playlistId != null) {
+                            try {
+                                cache.updateExistingLibrarySnapshot(owner.userId, ::checkOwner) { previous ->
+                                    previous.copy(likedSongs = available.songs, likedPlaylistId = available.playlistId,
+                                        favoriteOrderedIds = available.verifiedOrder)
+                                }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { /* Keep the confirmed live result. */ }
                         }
                     }
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: desktopString("ui.error.unknown") }
-        finally { loading = false }
+        catch (failure: Exception) {
+            if (revision == NeteaseSessionStore.revision.value && NeteaseSessionStore.readCookie() == cookie) {
+                error = failure.message ?: desktopString("ui.error.unknown")
+            }
+        } finally { loading = false }
     }
     melox.ui.navigation.MeloXBackHandler(LocalSonifyDedicatedLibraryPage.current && (playlist != null || podcast != null)) {
         if (playlist != null) playlist = null else podcast = null
@@ -170,11 +211,12 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
         section == "Downloads" -> MeloXDesktopDownloads()
         playlist != null -> PlaylistDetailScreen(requireNotNull(playlist), onBack = { playlist = null })
         podcast != null -> MeloXDesktopPodcastDetail(universal, requireNotNull(podcast)) { podcast = null }
+        offlineRows != null -> DesktopCachedNeteaseLibrary(section, title, requireNotNull(offlineRows), loading) { refresh++ }
         section in setOf("Songs", "History") -> DesktopLibrarySongs(title, songs, loading, error, { refresh++ }, if (session.isLoggedIn) null else onLogin, tag = "desktop-library:$section")
         else -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).desktopVerticalScroll().padding(horizontal = 34.dp, vertical = 28.dp).testTag("desktop-library:$section"), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(desktopString(title), Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                if (section == "Playlists") DesktopDialogButton("ui.playlists.create.title", session.isLoggedIn, "desktop-library-create") { creating = true }
+                if (section == "Playlists") DesktopDialogButton("ui.playlists.create.title", session.isLoggedIn && error == null && !loading, "desktop-library-create") { creating = true }
             }
             when {
                 loading -> Box(Modifier.fillMaxWidth().height(340.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
@@ -202,7 +244,7 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
             Spacer(Modifier.height(70.dp))
         }
     }
-    if (creating) DesktopPlaylistCreation(true, busy, error, { if (!busy) creating = false }) { name, private ->
+    if (creating && offlineRows == null) DesktopPlaylistCreation(true, busy, error, { if (!busy) creating = false }) { name, private ->
         busy = true
         scope.launch {
             try { operations.createPlaylist(name, private); creating = false; refresh++ }
@@ -211,13 +253,26 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
             finally { busy = false }
         }
     }
-    removingPlaylist?.let { consent ->
+    removingPlaylist?.takeIf { offlineRows == null }?.let { consent ->
         NeteasePlaylistRemovalDialog(consent, removeGateway,
             onDismiss = { removingPlaylist = null },
             onRemoved = {
                 removingPlaylist = null
-                cards = cards.filterNot { it.id == consent.playlistId }
-                refresh++
+                val owner = verifiedWideLibraryOwner(cookie, revision)
+                if (owner != null && owner.userId == consent.account.userId && owner.revision == consent.account.revision) {
+                    recentWideLibrary.confirmRemoval(owner, consent.playlistId)
+                    cards = cards.filterNot { it.id == consent.playlistId }
+                    scope.launch {
+                        try {
+                            cache.updateExistingLibrarySnapshot(owner.userId, { requireWideLibraryOwner(owner, cookie) }) {
+                                it.copy(playlists = it.playlists.filterNot { row -> row.id == consent.playlistId })
+                            }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* Do not retry the remote mutation if local invalidation was unavailable. */ }
+                        requireWideLibraryOwner(owner, cookie)
+                        refresh++
+                    }
+                }
             })
     }
 }
