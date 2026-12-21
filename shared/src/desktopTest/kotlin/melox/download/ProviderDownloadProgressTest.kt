@@ -42,4 +42,17 @@ class ProviderDownloadProgressTest {
         assertEquals(100, final.percent)
         assertTrue(final.bytesPerSecond > 0)
     }
+
+    @Test fun inconsistentContentLengthWithdrawsPercentImmediately() {
+        val sample = ProviderDownloadProgressSampler(8192, 0)
+        assertEquals(87, assertNotNull(sample.wrote(7168, 500_000_000)).percent)
+        val overrun = assertNotNull(sample.wrote(9216, 500_000_010), "invalid total must clear before next rate tick")
+        assertNull(overrun.totalBytes)
+        assertNull(overrun.percent)
+        assertEquals("9 KB", overrun.detail("Preparing"))
+        val later = assertNotNull(sample.wrote(12_288, 1_000_000_000))
+        assertNull(later.percent, "a disproved total is not restored for this attempt")
+        assertEquals(null, ProviderDownloadProgressSampler(-1, 0).initial().percent)
+        assertEquals(0, ProviderDownloadProgressSampler(8192, 0).initial().percent)
+    }
 }

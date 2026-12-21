@@ -3,7 +3,7 @@ package melox.download
 import java.util.Locale
 
 /** Counts the bytes written into this attempt's private staging file, not billed network traffic. */
-data class ProviderDownloadProgress internal constructor(
+class ProviderDownloadProgress internal constructor(
     val receivedBytes: Long,
     val totalBytes: Long?,
     val bytesPerSecond: Long,
@@ -29,13 +29,18 @@ data class ProviderDownloadProgress internal constructor(
 
 /** At most four rate samples per second after the first visible written chunk. */
 internal class ProviderDownloadProgressSampler(expectedBytes: Long, private var time: Long) {
-    private val total = expectedBytes.takeIf { it > 0 }
+    private var total = expectedBytes.takeIf { it > 0 }
     private var reportedBytes = 0L
     internal fun initial() = ProviderDownloadProgress(0, total, 0)
 
     internal fun wrote(count: Long, now: Long): ProviderDownloadProgress? {
         val elapsed = now - time
-        if (count <= reportedBytes || (reportedBytes != 0L && elapsed < 250_000_000L)) return null
+        if (count <= reportedBytes) return null
+        // The body may disprove its declared length. Withdraw that basis immediately, even
+        // during a throttled interval; the store's original size check still rejects the file.
+        val exceededDeclaredTotal = total?.let { count > it } == true
+        if (exceededDeclaredTotal) total = null
+        if (!exceededDeclaredTotal && reportedBytes != 0L && elapsed < 250_000_000L) return null
         val rate = if (elapsed >= 250_000_000L)
             ((count - reportedBytes) * 1_000_000_000.0 / elapsed).toLong()
         else 0
