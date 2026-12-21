@@ -110,6 +110,60 @@ class DesktopAutoMixIntegrationTest {
         until { FfmpegPcmDecoder.activeProcesses() == 0 }
         println("Production controller AutoMix: same_output=true accepted_bytes=${outputs.single().accepted.get()} queue_index=${PlaybackCommands.queue.value.index} final_position_ms=${AudioPlayer.getCurrentPositionMs()}")
     }
+    @Test fun changingFadeCurveDuringSilentPreloadAppliesOnceButNotMidOverlap() = runBlocking<Unit> {
+        verifyLiveFadeCurveChanges { curve -> MeloXPlaybackModePreferences.setAutoMixString("automix_fade_curve", curve.name) }
+    }
+
+    internal suspend fun verifyLiveFadeCurveChanges(applyCurve: suspend (MeloXAutoMixFadeCurve) -> Unit) {
+        fun gain(bytes: ByteArray, frequency: Int, fromMs: Int, toMs: Int): Double {
+            val first = fromMs * 44_100 / 1000
+            val end = toMs * 44_100 / 1000
+            assertTrue(bytes.size >= end * 4)
+            var real = 0.0
+            var imaginary = 0.0
+            for (frame in first until end) {
+                val offset = frame * 4
+                val sample = ((bytes[offset].toInt() and 255) or (bytes[offset + 1].toInt() shl 8)).toShort()
+                val phase = 2 * PI * frequency * frame / 44_100
+                real += sample * cos(phase)
+                imaginary += sample * sin(phase)
+            }
+            return 2 * sqrt(real * real + imaginary * imaginary) / (end - first) / 6000.0
+        }
+        fun assertLinear(bytes: ByteArray, fromMs: Int, toMs: Int, stage: String) {
+            // Two distinct tones give independent measurements of both real mix gains.
+            val position = ((fromMs + toMs) / 2.0 - 5000) / 3000
+            val outgoing = gain(bytes, 1000, fromMs, toMs)
+            val incoming = gain(bytes, 4000, fromMs, toMs)
+            println("live fade $stage: outgoing=$outgoing incoming=$incoming expected=${1 - position}:$position")
+            assertTrue(abs(outgoing - (1 - position)) < .035, "$stage outgoing must use linear gain, got $outgoing")
+            assertTrue(abs(incoming - position) < .035, "$stage incoming must use linear gain, got $incoming")
+        }
+        MeloXPlaybackModePreferences.setAutoMixString("automix_fade_curve", "EqualPower")
+        val a = song(912, 1000, 8000)
+        val b = song(913, 4000, 6000)
+        install(listOf(a, b))
+        until { MeloXAutoMixTransitionRuntime.state.value.status == "prepared" }
+        assertTrue(AudioPlayer.getCurrentPositionMs() < 5000)
+        assertEquals(1, outputs.size)
+        applyCurve(MeloXAutoMixFadeCurve.Linear)
+        advanceTo(6260)
+        assertTrue(MeloXAutoMixTransitionRuntime.state.value.active)
+        val endpoint = outputs.single()
+        assertLinear(endpoint.bytes(), 6000, 6200, "after silent-preload change")
+        applyCurve(MeloXAutoMixFadeCurve.EqualPower)
+        advanceTo(7500)
+        assertLinear(endpoint.bytes(), 7250, 7450, "after mid-overlap change")
+        advanceTo(8450)
+        until { PlaybackCommands.queue.value.index == 1 }
+        assertEquals(b.providerTrack!!.id, AudioPlayer.currentTrack.value?.id)
+        assertSame(endpoint, outputs.single())
+        val after = endpoint.bytes()
+        assertTrue(gain(after, 1000, 8100, 8300) < .01)
+        assertTrue(gain(after, 4000, 8100, 8300) in .99..1.01)
+        assertEquals(MeloXAutoMixFadeCurve.EqualPower, MeloXAutoMixSettings.read().fadeCurve)
+    }
+
     @Test fun pauseDuringOverlapCancelsBothDecksKeepsPrimaryPositionAndSeekZeroStillWorks() = runBlocking<Unit> {
         install(listOf(song(1, 1000, 8000), song(2, 4000, 6000)))
         until { MeloXAutoMixTransitionRuntime.state.value.status == "prepared" }
