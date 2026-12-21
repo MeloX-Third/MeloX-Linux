@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import melox.provider.local.LocalDirectoryScanIncomplete
 import melox.provider.local.LocalMediaScanner
+import melox.ui.desktop.desktopString
 
 private enum class DirectoryImportStatus { Idle, Reading, Incomplete, Failed }
 
@@ -32,7 +33,7 @@ internal fun MeloXLocalDirectoryImportAction(onComplete: () -> Unit) {
             status = DirectoryImportStatus.Reading
             scope.launch {
                 try {
-                    val folder = chooseExportFolder(null, "选择本地音乐文件夹") ?: return@launch
+                    val folder = chooseExportFolder(null, desktopString("ui.library.local_import.choose")) ?: return@launch
                     LocalMediaScanner().importSelectedDirectory(folder)
                     complete()
                 } catch (cancelled: CancellationException) {
@@ -50,10 +51,10 @@ internal fun MeloXLocalDirectoryImportAction(onComplete: () -> Unit) {
         enabled = status != DirectoryImportStatus.Reading,
     ) {
         Text(when (status) {
-            DirectoryImportStatus.Idle -> "导入文件夹"
-            DirectoryImportStatus.Reading -> "正在读取…"
-            DirectoryImportStatus.Incomplete -> "读取不完整，曲库未更新 · 重试"
-            DirectoryImportStatus.Failed -> "读取失败 · 重试"
+            DirectoryImportStatus.Idle -> desktopString("ui.library.local_import.start")
+            DirectoryImportStatus.Reading -> desktopString("ui.library.local_import.reading")
+            DirectoryImportStatus.Incomplete -> desktopString("ui.library.local_import.incomplete")
+            DirectoryImportStatus.Failed -> desktopString("ui.library.local_import.failed")
         })
     }
 }
