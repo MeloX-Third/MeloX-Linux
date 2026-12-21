@@ -51,6 +51,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import melox.ui.navigation.profilePlaylistBackTarget
+import melox.ui.navigation.profilePlaylistSearchFocusListener
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -671,6 +674,7 @@ private fun MeloXLibraryPlaylistToolbar(
         MeloXLibraryGlassCircleButton(
             foreground = foreground,
             size = 44.dp,
+            modifier = Modifier.profilePlaylistBackTarget(melox.ui.desktop.desktopString("ui.common.back")),
             onClick = onBack,
         ) {
             MeloXBackGlyph(Modifier.size(22.dp), foreground)
@@ -713,6 +717,7 @@ private fun MeloXLibraryPlaylistSearchField(
     foreground: Color,
     modifier: Modifier = Modifier,
 ) {
+    val editorFocus = profilePlaylistSearchFocusListener()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -749,7 +754,8 @@ private fun MeloXLibraryPlaylistSearchField(
                     fontSize = 17.sp,
                     fontFamily = melox.ui.theme.MeloXTypography.family,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().then(if (editorFocus == null) Modifier else
+                    Modifier.onFocusChanged { editorFocus(it.isFocused) }),
             )
         }
     }

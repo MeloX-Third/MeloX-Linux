@@ -28,7 +28,7 @@ import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.glass.*
 import melox.ui.legal.pinnedString
-import melox.ui.navigation.MeloXBackHandler
+import melox.ui.navigation.ProfilePlaylistKeyboardRoute
 
 /** Pinned AccountHomeScreen, reached by real user-search IDs and the signed-in profile. */
 @Composable
@@ -63,9 +63,11 @@ internal fun AccountProfileScreen(userId: Long, onBack: () -> Unit) {
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { rankError = failure.message ?: pinnedString("player_rank_failed") }
     }
-    MeloXBackHandler(selectedPlaylist != null, priority = 20) { selectedPlaylist = null }
     selectedPlaylist?.let { playlist ->
-        PlaylistDetailScreen(playlist, onBack = { selectedPlaylist = null })
+        val closePlaylist = { selectedPlaylist = null }
+        ProfilePlaylistKeyboardRoute(playlist.id, onBack = closePlaylist) {
+            PlaylistDetailScreen(playlist, onBack = closePlaylist)
+        }
         return
     }
     MeloXPinnedListPage(pinnedString("account_profile_title"), onBack, MeloXBottomContentClearanceDp,

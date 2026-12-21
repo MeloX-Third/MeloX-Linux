@@ -31,6 +31,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import melox.ui.navigation.profilePlaylistBackTarget
+import melox.ui.navigation.profilePlaylistSearchFocusListener
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -191,6 +193,7 @@ internal fun MeloXDesktopCollectionDetail(
                         modifier = Modifier.width(240.dp).testTag("desktop-collection-search"),
                         placeholder = { Text(desktopString("ui.navigation.search"), fontSize = 13.sp) },
                         textStyle = TextStyle(fontFamily = MeloXDesktopTextFontFamily, fontSize = 13.sp, color = colors.onSurface),
+                        onFocusChanged = profilePlaylistSearchFocusListener(),
                     )
                     DesktopCollectionIconButton(MeloXSymbol.Search, "desktop-collection-search-toggle", desktopString("ui.navigation.search"), {
                         searchOpen = !searchOpen
@@ -417,6 +420,7 @@ internal fun DesktopCollectionTrackRow(index: Int, song: SearchSong, current: Bo
 @Composable
 private fun DesktopCollectionIconButton(symbol: MeloXSymbol, tag: String, label: String, onClick: () -> Unit, size: Int = 34) {
     Box(Modifier.size(size.dp).clip(CircleShape).testTag(tag).semantics { contentDescription = label }
+        .then(if (tag == "desktop-collection-back") Modifier.profilePlaylistBackTarget() else Modifier)
         .clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         MeloXSymbolIcon(symbol, size = 13, color = MaterialTheme.colorScheme.onSurface)
     }
