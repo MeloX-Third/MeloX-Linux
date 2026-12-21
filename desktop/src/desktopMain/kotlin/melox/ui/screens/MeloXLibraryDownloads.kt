@@ -426,7 +426,11 @@ internal fun MeloXLibraryDownloadsPage() {
                     CompactProviderTransferHeading(melox.ui.legal.pinnedString("desktop_compact_transfer_active"))
                 }
                 items(providerActive, key = { "compact-provider-active:${it.id}" }) { track ->
-                    CompactProviderTransferRow(track, melox.ui.legal.pinnedString("desktop_compact_transfer_active"), null)
+                    val pending = melox.ui.legal.pinnedString("desktop_compact_transfer_active")
+                    CompactProviderTransferRow(
+                        track, providerDownloads.progressFor(track.id)?.detail(pending) ?: pending,
+                        cancel = { providerDownloads.remove(track.id) },
+                    )
                 }
             }
             if (providerFailed.isNotEmpty()) {
@@ -580,13 +584,26 @@ private fun CompactProviderTransferHeading(title: String) {
 }
 
 @Composable
-private fun CompactProviderTransferRow(track: melox.music.model.MusicTrack, status: String, retry: (() -> Unit)?) {
+private fun CompactProviderTransferRow(
+    track: melox.music.model.MusicTrack,
+    status: String,
+    cancel: (() -> Unit)? = null,
+    retry: (() -> Unit)? = null,
+) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 4.dp)
         .testTag(if (retry == null) "compact-provider-active:${track.id}" else "compact-provider-failed:${track.id}"),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+                modifier = Modifier.testTag("compact-provider-download-progress:${track.id}"))
+        }
+        if (cancel != null) {
+            TextButton(onClick = cancel,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("compact-provider-download-cancel:${track.id}")) {
+                Text(melox.ui.desktop.desktopString("ui.common.cancel"))
+            }
         }
         if (retry != null) {
             TextButton(onClick = retry,

@@ -68,6 +68,7 @@ class MeloXProviderDownloadStore internal constructor(
 
     val downloads = mutableStateListOf<MeloXProviderDownloadedSong>()
     val activeDownloads = mutableStateMapOf<String, Boolean>()
+    private val activeProgress = mutableStateMapOf<String, ProviderDownloadProgress>()
     val activeTracks:List<MusicTrack> get()=activeDownloads.keys.mapNotNull {retryTracks[it]?.first}
 
     init {
@@ -86,6 +87,8 @@ class MeloXProviderDownloadStore internal constructor(
     } == true
 
     fun isDownloading(id: MusicResourceId): Boolean = activeDownloads[key(id)] == true
+
+    fun progressFor(id: MusicResourceId): ProviderDownloadProgress? = activeProgress[key(id)]
 
     fun recordFor(id: MusicResourceId): MeloXProviderDownloadedSong? = recordsByKey[key(id)]
 
@@ -152,7 +155,11 @@ class MeloXProviderDownloadStore internal constructor(
                 val extension=extensionFor(playable.format)
                 val fileName="${digest(idKey)}.$extension"
                 val partial=java.nio.file.Files.createTempFile(directory.toPath(),".provider-download-",".part").toFile().also {stage=it}
-                download(playable,partial)
+                download(playable, partial) { progress ->
+                    withContext(Dispatchers.Main) {
+                        if (jobs[idKey] === owner && idKey !in removing) activeProgress[idKey] = progress
+                    }
+                }
                 currentCoroutineContext().ensureActive()
                 val dest=File(directory,fileName)
                 java.nio.file.Files.move(partial.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,
@@ -182,22 +189,36 @@ class MeloXProviderDownloadStore internal constructor(
                         recordsByKey.remove(idKey);downloads.removeAll {key(it.track.id)==idKey}
                     }
                 }
-                withContext(NonCancellable+Dispatchers.Main) { activeDownloads.remove(idKey) }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (jobs[idKey] === owner) {
+                        activeProgress.remove(idKey)
+                        activeDownloads.remove(idKey)
+                    }
+                }
             }
         }
         jobs[idKey]=owner
         owner.invokeOnCompletion {
             jobs.remove(idKey,owner)
-            scope.launch {if(!jobs.containsKey(idKey)) activeDownloads.remove(idKey)}
+            scope.launch {
+                if (!jobs.containsKey(idKey)) {
+                    activeProgress.remove(idKey)
+                    activeDownloads.remove(idKey)
+                }
+            }
         }
         owner.start()
     }
 
     @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
-    private suspend fun download(resolution: PlaybackResolution.Playable, destination: File) {
+    private suspend fun download(
+        resolution: PlaybackResolution.Playable,
+        destination: File,
+        onProgress: suspend (ProviderDownloadProgress) -> Unit,
+    ) {
         if(resolution.url.startsWith("file:")) {
             val file=File(java.net.URI(resolution.url))
-            file.inputStream().use {src->destination.outputStream().use {dst->copyFullAudio(src,dst,file.length())}}
+            file.inputStream().use {src->destination.outputStream().use {dst->copyFullAudio(src, dst, file.length(), onProgress)}}
             return
         }
         val request=Request.Builder().url(resolution.url).trafficCategory(DesktopTrafficCategory.Download).apply {
@@ -209,14 +230,19 @@ class MeloXProviderDownloadStore internal constructor(
             call.execute().use { response ->
                 check(response.isSuccessful) {"Download failed"}
                 val body=requireNotNull(response.body)
-                body.byteStream().use {src->destination.outputStream().use {dst->copyFullAudio(src,dst,body.contentLength())}}
+                body.byteStream().use {src->destination.outputStream().use {dst->copyFullAudio(src, dst, body.contentLength(), onProgress)}}
             }
         } finally {owner.dispose()}
     }
 
-    private suspend fun copyFullAudio(input:java.io.InputStream,out:java.io.OutputStream,expected:Long) {
+    private suspend fun copyFullAudio(
+        input: java.io.InputStream, out: java.io.OutputStream, expected: Long,
+        onProgress: suspend (ProviderDownloadProgress) -> Unit,
+    ) {
         val maxBytes=512L*1024*1024
         require(expected<=maxBytes)
+        val progress = ProviderDownloadProgressSampler(expected, System.nanoTime())
+        onProgress(progress.initial())
         var count=0L;val data=ByteArray(64*1024)
         while(true) {
             currentCoroutineContext().ensureActive()
@@ -224,6 +250,7 @@ class MeloXProviderDownloadStore internal constructor(
             if(n<0) break
             count+=n;require(count<=maxBytes)
             out.write(data,0,n)
+            progress.wrote(count, System.nanoTime())?.let { onProgress(it) }
         }
         require(count>0 && (expected<0 || count==expected))
     }

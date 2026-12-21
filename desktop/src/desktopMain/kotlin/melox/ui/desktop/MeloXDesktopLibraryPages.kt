@@ -171,8 +171,14 @@ internal fun MeloXDesktopDownloads(providerOverride: MeloXProviderDownloadStore?
         } }
 
         providers.activeTracks.forEach { active -> item("provider-download-active:${active.id}") {
-            Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(active.title,Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(active.title)
+                    val pending = melox.ui.legal.pinnedString("desktop_compact_transfer_active")
+                    Text(providers.progressFor(active.id)?.detail(pending) ?: pending,
+                        modifier = Modifier.testTag("desktop-provider-download-progress:${active.id}"),
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 DesktopDialogButton("ui.common.cancel",tag="desktop-provider-download-cancel:${active.id}") { providers.remove(active.id) }
             }
         } }
