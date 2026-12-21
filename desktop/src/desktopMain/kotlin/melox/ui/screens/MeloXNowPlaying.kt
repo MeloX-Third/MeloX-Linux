@@ -224,7 +224,8 @@ fun MeloXNowPlayingScreen(
             if (MeloXSettingsRuntime.desktopLayoutEnabled) {
                 melox.ui.desktop.MeloXDesktopNowPlaying(track,
                     onDismiss = { onDismiss?.invoke() ?: navState?.goBack() },
-                    onActions = { showQuality = false; showActions = true }, actionsVisible = showActions)
+                    onActions = { showQuality = false; showActions = true }, actionsVisible = showActions,
+                    onShowOutput = showOutputSwitcher)
             } else if (!classic) {
                 MeloXIOSPlayerScene(
                     track = track,
@@ -845,18 +846,8 @@ internal fun PageSelectorSection(
             MeloXSymbolIcon(MeloXSymbol.Lyrics, color = pageIconColor(currentPage == 1), size = 22)
         }
         PageSelectorButton(selected = false, enabled = true, onClick = onShowOutput,
-            tag = "player-output", description = "音频输出") {
-            Canvas(Modifier.size(22.dp)) {
-                val w = size.width
-                val h = size.height
-                val stroke = (size.minDimension * .085f).coerceAtLeast(1.35f)
-                val color = Color.White.copy(alpha = .72f)
-                drawArc(color, 205f, 130f, false, Offset(w * .08f, h * .02f), Size(w * .84f, h * .72f),
-                    style = Stroke(stroke, cap = StrokeCap.Round))
-                drawArc(color, 205f, 130f, false, Offset(w * .24f, h * .18f), Size(w * .52f, h * .44f),
-                    style = Stroke(stroke, cap = StrokeCap.Round))
-                drawPath(Path().apply { moveTo(w * .50f, h * .50f); lineTo(w * .78f, h * .92f); lineTo(w * .22f, h * .92f); close() }, color)
-            }
+            tag = "player-output", description = meloXSystemAudioOutputLabel()) {
+            MeloXSystemAudioOutputGlyph(Modifier.size(22.dp))
         }
         Box {
         PageSelectorButton(
@@ -875,6 +866,30 @@ internal fun PageSelectorSection(
                 }
             }
         }
+    }
+}
+
+internal fun meloXSystemAudioOutputLabel(): String {
+    val locale = melox.settings.MeloXAppLanguage.locale
+    return when (locale.language) {
+        "zh" -> if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) "系統音訊輸出" else "系统音频输出"
+        "ja" -> "システムの音声出力"
+        "tr" -> "Sistem ses çıkışı"
+        else -> "System audio output"
+    }
+}
+
+@Composable
+internal fun MeloXSystemAudioOutputGlyph(modifier: Modifier, color: Color = Color.White.copy(alpha = .72f)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (size.minDimension * .085f).coerceAtLeast(1.35f)
+        drawArc(color, 205f, 130f, false, Offset(w * .08f, h * .02f), Size(w * .84f, h * .72f),
+            style = Stroke(stroke, cap = StrokeCap.Round))
+        drawArc(color, 205f, 130f, false, Offset(w * .24f, h * .18f), Size(w * .52f, h * .44f),
+            style = Stroke(stroke, cap = StrokeCap.Round))
+        drawPath(Path().apply { moveTo(w * .50f, h * .50f); lineTo(w * .78f, h * .92f); lineTo(w * .22f, h * .92f); close() }, color)
     }
 }
 

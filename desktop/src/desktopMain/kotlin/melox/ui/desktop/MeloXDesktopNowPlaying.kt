@@ -37,6 +37,8 @@ import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.screens.MeloXPlaybackArtworkImage
+import melox.ui.screens.MeloXSystemAudioOutputGlyph
+import melox.ui.screens.meloXSystemAudioOutputLabel
 import melox.ui.screens.nativeCoverId
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import melox.ui.navigation.meloXPlayerPullDown
@@ -45,7 +47,10 @@ private enum class DesktopPlayerPage { Artwork, Lyrics, Queue }
 
 /** Source geometry over the existing player, artwork loader, timed lyrics and live queue. */
 @Composable
-internal fun MeloXDesktopNowPlaying(track: MusicTrack, onDismiss: () -> Unit, onActions: () -> Unit, actionsVisible: Boolean = false) {
+internal fun MeloXDesktopNowPlaying(
+    track: MusicTrack, onDismiss: () -> Unit, onActions: () -> Unit, actionsVisible: Boolean = false,
+    onShowOutput: () -> Unit,
+) {
     val state by AudioPlayer.state.collectAsState()
     val volume by AudioPlayer.volumeLevel.collectAsState()
     val rememberPage = MeloXSettingsPreferences.boolean("playback_remember_page", true)
@@ -124,6 +129,14 @@ internal fun MeloXDesktopNowPlaying(track: MusicTrack, onDismiss: () -> Unit, on
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                 if (melox.settings.MeloXSettingsRuntime.showVolumeSlider) DesktopPlayerVolume(volume)
                 DesktopVolumeMute(volume)
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).testTag("player-output")
+                        .semantics { contentDescription = meloXSystemAudioOutputLabel() }
+                        .clickable(role = Role.Button, onClick = onShowOutput),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MeloXSystemAudioOutputGlyph(Modifier.size(17.dp))
+                }
             }
         }
         Box(Modifier.align(Alignment.BottomEnd).size(92.dp, 56.dp).testTag("desktop-player-page-switcher"), contentAlignment = Alignment.Center) {
