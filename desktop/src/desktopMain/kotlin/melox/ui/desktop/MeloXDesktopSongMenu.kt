@@ -296,12 +296,24 @@ internal fun MeloXDesktopSongMenu(
                 onDismiss()
             }
             if (song.artists.isNotBlank()) DesktopSongMenuItem("ui.artist.go_to_generic", MeloXSymbol.Person, "artist") {
+                val indexedTarget = song.indexedLocalGroupTarget(SonifyLocalGroupKind.Artist)
+                if (indexedTarget != null) {
+                    onDismiss()
+                    MeloXCollectionLaunchBus.open(indexedTarget)
+                    return@DesktopSongMenuItem
+                }
                 val artistId = song.artistId ?: track?.artists?.firstOrNull()?.id?.value?.toLongOrNull()
                 if (id != null && artistId != null) MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Artist(artistId))
                 else MeloXSearchLaunchBus.post(song.artists, MeloXSearchKind.Artists, track?.id?.source ?: MusicSource.Netease)
                 onDismiss()
             }
             if (song.album.isNotBlank()) DesktopSongMenuItem("ui.common.album", MeloXSymbol.Library, "album") {
+                val indexedTarget = song.indexedLocalGroupTarget(SonifyLocalGroupKind.Album)
+                if (indexedTarget != null) {
+                    onDismiss()
+                    MeloXCollectionLaunchBus.open(indexedTarget)
+                    return@DesktopSongMenuItem
+                }
                 val albumId = song.albumId ?: track?.album?.id?.value?.toLongOrNull()
                 if (id != null && albumId != null) MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Album(albumId, song.album))
                 else MeloXSearchLaunchBus.post(song.album, MeloXSearchKind.Albums, track?.id?.source ?: MusicSource.Netease)

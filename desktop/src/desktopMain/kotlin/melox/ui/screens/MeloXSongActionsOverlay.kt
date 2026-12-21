@@ -48,6 +48,8 @@ import melox.music.model.*
 import melox.music.provider.*
 import melox.network.*
 import melox.playback.PlaybackCommands
+import melox.ui.desktop.SonifyLocalGroupKind
+import melox.ui.desktop.indexedLocalGroupTarget
 import melox.ui.foundation.*
 import melox.ui.navigation.MeloXBackHandler
 import melox.ui.navigation.localSongDetailsCopyText
@@ -275,12 +277,24 @@ private fun SongActionsContent(
                             }
                         }
                         if (song.album.isNotBlank()) SongActionRow("前往专辑：${song.album}", MeloXSymbol.ListBullet) {
+                            val indexedTarget = song.indexedLocalGroupTarget(SonifyLocalGroupKind.Album)
+                            if (indexedTarget != null) {
+                                onDismiss()
+                                melox.ui.navigation.MeloXCollectionLaunchBus.open(indexedTarget)
+                                return@SongActionRow
+                            }
                             val id = (song.albumId ?: track?.album?.id?.value?.toLongOrNull())?.takeIf { neteaseId != null && it > 0L }
                             onDismiss()
                             if (id != null) melox.ui.navigation.MeloXCollectionLaunchBus.open(melox.ui.navigation.MeloXCollectionTarget.Album(id, song.album))
                             else melox.ui.navigation.MeloXSearchLaunchBus.post(song.album, MeloXSearchKind.Albums, track?.id?.source ?: MusicSource.Netease)
                         }
                         if (song.artists.isNotBlank()) SongActionRow("前往艺人：${song.artists}", MeloXSymbol.ListBullet) {
+                            val indexedTarget = song.indexedLocalGroupTarget(SonifyLocalGroupKind.Artist)
+                            if (indexedTarget != null) {
+                                onDismiss()
+                                melox.ui.navigation.MeloXCollectionLaunchBus.open(indexedTarget)
+                                return@SongActionRow
+                            }
                             val id = (song.artistId ?: track?.artists?.firstOrNull()?.id?.value?.toLongOrNull())?.takeIf { neteaseId != null && it > 0L }
                             onDismiss()
                             if (id != null) melox.ui.navigation.MeloXCollectionLaunchBus.open(melox.ui.navigation.MeloXCollectionTarget.Artist(id))

@@ -174,6 +174,8 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                     if (target != null) Box(Modifier.fillMaxSize().meloXEdgeSwipeBack {
                         if (!collectionBackDispatcher.dispatch()) melox.ui.navigation.MeloXCollectionLaunchBus.dismiss()
                     }) { when (target) {
+                        is melox.ui.navigation.IndexedLocalGroup ->
+                            melox.ui.desktop.IndexedLocalGroupDestination(target, melox.ui.navigation.MeloXCollectionLaunchBus::dismiss)
                         is melox.ui.navigation.MeloXCollectionTarget.Artist -> melox.ui.screens.ArtistDetailScreen(target.id,
                             onBack = melox.ui.navigation.MeloXCollectionLaunchBus::dismiss)
                         is melox.ui.navigation.MeloXCollectionTarget.Album -> AlbumDetailScreen(target.id.toString(), target.name,

@@ -11,6 +11,11 @@ sealed interface MeloXCollectionTarget {
     data class Playlist(val id: Long, val name: String = "") : MeloXCollectionTarget
 }
 
+internal data class IndexedLocalGroup(
+    val trackId: melox.music.model.MusicResourceId?,
+    val kind: melox.ui.desktop.SonifyLocalGroupKind,
+) : MeloXCollectionTarget
+
 object MeloXCollectionLaunchBus {
     private val pending = MutableStateFlow<MeloXCollectionTarget?>(null)
     private val history = ArrayDeque<MeloXCollectionTarget>()
