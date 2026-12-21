@@ -68,6 +68,9 @@ object LocalRecommendationStore {
     /** Read-only facade for the desktop Home module. Raw observations and consent tokens remain private to shared. */
     class HomeRecommendations internal constructor(private val permit: LocalPlaybackConsent) {
         fun isCurrent(): Boolean = isCurrentPersonalization(permit)
+        /** The existing explicitly consented local analysis result. No training inputs or account token leave shared. */
+        fun savedTracks(): List<MusicTrack> = personalizationTracks(permit)
+
 
         fun rank(catalogue: List<MusicTrack>): List<MusicTrack> {
             val ranked = localPlaybackRanking(catalogue, localPlaybackTallies(permit))
