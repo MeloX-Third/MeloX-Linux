@@ -104,8 +104,13 @@ fun HomeScreen(
     onOpenProviderPlaylist: (MusicPlaylistSummary) -> Unit = {},
 ) {
     if (source == MusicSource.Local) {
-        DesktopSonifyHome(MusicSource.Local.storageValue, MusicSource.Local.displayName, emptyList(), emptyList(),
-            loading = false, failed = false, poolScope = SonifyPoolScope(MusicSource.Local, 0), onRetry = {})
+        val appearance by DesktopPageAppearancePreference.current.collectAsState()
+        if (appearance == DesktopPageAppearance.Sonify) {
+            DesktopSonifyHome(MusicSource.Local.storageValue, MusicSource.Local.displayName, emptyList(), emptyList(),
+                loading = false, failed = false, poolScope = SonifyPoolScope(MusicSource.Local, 0), onRetry = {})
+        } else {
+            MeloXStandardLocalHome()
+        }
         return
     }
     if (source == MusicSource.Netease) {
@@ -261,6 +266,8 @@ private fun NeteaseHome(
         return
     }
 
+    val savedLocalRecommendations = meloXStandardSavedRecommendations(sourceAccountEpoch)
+
     if (melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled) {
         melox.ui.desktop.MeloXDesktopHome(content, recentSongs, activeAction, refreshing, error, onAction = { title ->
             val action = neteaseActions().first { it.title == title }
@@ -322,7 +329,8 @@ private fun NeteaseHome(
                 try { homePodcast = podcastClient.podcastDetail(id) ?: error("网易云没有返回播客信息") }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (failure: Exception) { error = failure.message }
-            } }, onTool = onOpenTool, onDailyHistory = { dailyHistoryOpen = true })
+            } }, onTool = onOpenTool, onDailyHistory = { dailyHistoryOpen = true },
+            localRecommendations = savedLocalRecommendations)
         melox.ui.navigation.MeloXDetailOverlay(dailyHistoryOpen.takeIf { it }, { dailyHistoryOpen = false }) {
             melox.ui.desktop.MeloXDesktopDailyHistory { dailyHistoryOpen = false }
         }
@@ -351,6 +359,11 @@ private fun NeteaseHome(
             MeloXIosTopBar(title = "首页", actions = {
                  session.profile?.let { profile -> HomeAccountButton(profile.avatarUrl) { accountId = profile.userId } }
             })
+        }
+        if (savedLocalRecommendations.tracks.isNotEmpty()) item("personal-local") {
+            Box(Modifier.padding(horizontal = 18.dp)) {
+                MeloXStandardLocalRecommendations(savedLocalRecommendations.tracks, savedLocalRecommendations.isCurrent)
+            }
         }
         item {
             Text(

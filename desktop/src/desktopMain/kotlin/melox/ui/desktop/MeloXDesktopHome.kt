@@ -62,7 +62,9 @@ private val quickActions = listOf(
 internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<SearchSong>, activeAction: String?, loading: Boolean, error: String?,
     onAction: (String) -> Unit, onPlaylist: (NeteasePlaylistSummary) -> Unit, onPlayPlaylist: (NeteasePlaylistSummary) -> Unit,
     onAlbum: (Long, String) -> Unit, onPlayAlbum: (Long) -> Unit, onPodcast: (Long) -> Unit, onTool: (String) -> Unit,
-    onDailyHistory: () -> Unit = {}) {
+    onDailyHistory: () -> Unit = {},
+    localRecommendations: melox.ui.screens.MeloXHomeSavedRecommendations? = null,
+) {
     val reserved = 0
     val currentTrack by AudioPlayer.currentTrack.collectAsState()
     val listState = rememberLazyListState()
@@ -81,6 +83,9 @@ internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<Se
             verticalArrangement = Arrangement.spacedBy(32.dp)) {
             item("title") { Text(desktopString("ui.navigation.home"), Modifier.height(55.dp).wrapContentHeight(unbounded = true),
                 fontFamily = MeloXDesktopDisplayFontFamily, fontSize = 46.sp, lineHeight = 55.sp, fontWeight = FontWeight.Bold) }
+            if (localRecommendations != null && localRecommendations.tracks.isNotEmpty()) item("personal-local") {
+                melox.ui.screens.MeloXStandardLocalRecommendations(localRecommendations.tracks, localRecommendations.isCurrent)
+            }
             item("quick-actions") {
                 HomeSection(desktopString("ui.home.section.quick_actions"), desktopPlatformString("daily-history"), onDailyHistory) {
                     DesktopHomePagingShelf(quickActions, { it.key }, heroWidth, 20.dp, reserved, "actions") { action ->

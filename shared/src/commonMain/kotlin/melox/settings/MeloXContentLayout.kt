@@ -16,8 +16,9 @@ object MeloXContentLayout {
         return order.filter { page ->
             when (page) {
                 "Home" -> MeloXSettingsRuntime.homeTabEnabled && (source in feedSources ||
-                    (source == MusicSource.Local && DesktopPageAppearancePreference.current.value == DesktopPageAppearance.Sonify &&
-                        melox.recommendation.LocalRecommendationStore.localHomePersonalizationAllowed()))
+                    (source == MusicSource.Local && (MeloXSettingsRuntime.homeTabExplicitlyEnabled ||
+                        (DesktopPageAppearancePreference.current.value == DesktopPageAppearance.Sonify &&
+                            melox.recommendation.LocalRecommendationStore.localHomePersonalizationAllowed()))))
                 "Explore" -> source in feedSources && MeloXSettingsRuntime.exploreTabEnabled
                 "Library" -> MeloXSettingsRuntime.libraryTabEnabled
                 "Podcasts" -> source == MusicSource.Netease && MeloXSettingsRuntime.podcastsEnabled && MeloXSettingsRuntime.podcastsTabPlacement

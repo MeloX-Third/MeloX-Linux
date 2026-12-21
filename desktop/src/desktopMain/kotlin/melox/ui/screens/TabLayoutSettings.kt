@@ -30,7 +30,9 @@ internal fun layoutPageTitle(page: String): String = pinnedString("settings_tabs
 internal fun TabLayoutSettings(source: MusicSource) {
     val runtime = MeloXSettingsRuntime
     LayoutGroup(topSpacing = false) {
-        PreferenceToggle(layoutPageTitle("Home"), runtime.homeTabEnabled, "tab_home")
+        val homeEnabled = if (source == MusicSource.Local) "Home" in MeloXContentLayout.visibleTabs(source)
+            else runtime.homeTabEnabled
+        PreferenceToggle(layoutPageTitle("Home"), homeEnabled, "tab_home")
         PreferenceToggle(layoutPageTitle("Explore"), runtime.exploreTabEnabled, "tab_explore", showTopSeparator = true)
         PreferenceToggle(layoutPageTitle("Library"), runtime.libraryTabEnabled, "tab_library", showTopSeparator = true)
     }

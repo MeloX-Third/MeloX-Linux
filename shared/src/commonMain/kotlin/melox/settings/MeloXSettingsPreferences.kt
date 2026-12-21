@@ -98,7 +98,10 @@ object MeloXSettingsPreferences {
             "lyrics_notification_dismiss_paused" -> MeloXSettingsRuntime.lyricNotificationDismissWhenPaused = value
             "floating_lyrics_enabled" -> MeloXSettingsRuntime.floatingLyricsEnabled = value
             "floating_lyrics_high_contrast" -> MeloXSettingsRuntime.floatingHighContrast = value
-            "tab_home" -> MeloXSettingsRuntime.homeTabEnabled = value
+            "tab_home" -> {
+                MeloXSettingsRuntime.homeTabEnabled = value
+                MeloXSettingsRuntime.homeTabExplicitlyEnabled = value
+            }
             "home_quick_actions" -> MeloXSettingsRuntime.homeQuickActionsEnabled = value
             "home_playlists" -> MeloXSettingsRuntime.homePlaylistsEnabled = value
             "home_new_songs" -> MeloXSettingsRuntime.homeNewSongsEnabled = value

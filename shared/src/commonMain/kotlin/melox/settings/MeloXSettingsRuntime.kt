@@ -310,6 +310,7 @@ object MeloXSettingsRuntime {
         internal set
     var homeTabEnabled by mutableStateOf(true)
         internal set
+    internal var homeTabExplicitlyEnabled by mutableStateOf(false)
     var homeQuickActionsEnabled by mutableStateOf(true)
         internal set
     var homePlaylistsEnabled by mutableStateOf(true)
@@ -387,6 +388,7 @@ object MeloXSettingsRuntime {
             MeloXThemeMode.valueOf((prefs().getString("theme_mode", MeloXThemeMode.System.name) ?: MeloXThemeMode.System.name))
         }.getOrDefault(MeloXThemeMode.System)
         homeTabEnabled = prefs().getBoolean("tab_home", true)
+        homeTabExplicitlyEnabled = prefs().getBoolean("tab_home", false)
         exploreTabEnabled = prefs().getBoolean("tab_explore", true)
         libraryTabEnabled = prefs().getBoolean("tab_library", true)
         podcastsTabPlacement = prefs().getBoolean("placement_podcasts_tab", false)
@@ -602,6 +604,7 @@ object MeloXSettingsRuntime {
         floatingFontSizeSp = prefs().getInt("floating_lyrics_font_size", 18).coerceIn(14, 28)
         floatingHighContrast = prefs().getBoolean("floating_lyrics_high_contrast", true)
         homeTabEnabled = prefs().getBoolean("tab_home", true)
+        homeTabExplicitlyEnabled = prefs().getBoolean("tab_home", false)
         homeQuickActionsEnabled = prefs().getBoolean("home_quick_actions", true)
         homePlaylistsEnabled = prefs().getBoolean("home_playlists", true)
         homeNewSongsEnabled = prefs().getBoolean("home_new_songs", true)
