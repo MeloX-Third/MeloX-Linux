@@ -23,7 +23,9 @@ fun showSystemAudioOutputSwitcher() {
     }
     val path = System.getenv("PATH").orEmpty().split(File.pathSeparator)
     val command = listOf(listOf("pavucontrol"), listOf("gnome-control-center", "sound"), listOf("systemsettings", "kcm_pulseaudio"))
-        .firstOrNull { args -> path.any { File(it, args.first()).canExecute() } }
+        .firstOrNull { args -> path.any { directory ->
+            File(directory, args.first()).let { executable -> executable.isFile && executable.canExecute() }
+        } }
         ?: error("未找到系统音频输出设置")
     ProcessBuilder(command).start()
 }
