@@ -4,7 +4,6 @@ import melox.MeloXBuildConfig
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
-import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
@@ -79,11 +78,10 @@ object MeloXLogExporter {
                 Files.createLink(target, temporary)
             } catch (existing: FileAlreadyExistsException) {
                 throw existing
-            } catch (_: UnsupportedOperationException) {
-                Files.copy(temporary, target)
-            } catch (_: FileSystemException) {
-                // Some user-selected filesystems do not support hard links. Still never replace.
-                Files.copy(temporary, target)
+            } catch (unsupported: UnsupportedOperationException) {
+                // No portable atomic no-overwrite fallback. A streamed copy could leave a partial
+                // final path and deleting it on failure could delete somebody else's replacement.
+                throw IOException("The selected directory cannot publish a complete diagnostic file safely", unsupported)
             }
         } catch (existing: FileAlreadyExistsException) {
             throw MeloXLogDestinationExistsException(existing)

@@ -191,10 +191,12 @@ internal fun PinnedAboutSettings() {
         MeloXGlassDialog(true, onDismiss = { logReview = null }, modifier = Modifier.testTag("about-log-export-info")) {
             Text(pinnedString("settings_about_log_review_title"), style = MaterialTheme.typography.titleMedium)
             RecentProcessLogEntries(reviewed)
+            logStatus?.let { Text(it, Modifier.testTag("about-log-retry-status")) }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(pinnedString("action_cancel"), Modifier.weight(1f).testTag("about-export-cancel")) { logReview = null }
                 SettingsActionButton(pinnedString("settings_about_log_review_save"), Modifier.weight(1f).testTag("about-log-review-save")) {
                     logReview = null
+                    logStatus = null
                     exporting = true
                     scope.launch {
                         try {
@@ -213,8 +215,10 @@ internal fun PinnedAboutSettings() {
                             throw cancelled
                         } catch (_: MeloXLogDestinationExistsException) {
                             logStatus = pinnedString("settings_about_log_review_exists")
+                            logReview = reviewed
                         } catch (_: Exception) {
                             logStatus = pinnedString("settings_about_log_review_failed")
+                            logReview = reviewed
                         } finally {
                             exporting = false
                         }
