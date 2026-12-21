@@ -96,15 +96,7 @@ class NeteaseLibraryCache(private val directory: File = File(meloXDataDir(), "ne
         pruneCache()
     }
 
-    private fun pruneCache() {
-        val files = directory.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
-            .sortedByDescending(File::lastModified)
-        var retainedBytes = 0L
-        files.forEachIndexed { index, cached ->
-            retainedBytes += cached.length()
-            if (index >= MAX_CACHE_FILES || retainedBytes > MAX_CACHE_BYTES) cached.delete()
-        }
-    }
+    private fun pruneCache() = DesktopLibraryCacheBudget.applyTo(directory)
 
     companion object {
         private val refreshedLibraries = mutableSetOf<Long>()
@@ -134,8 +126,6 @@ class NeteaseLibraryCache(private val directory: File = File(meloXDataDir(), "ne
             return true
         }
 
-        private const val MAX_CACHE_FILES = 128
-        private const val MAX_CACHE_BYTES = 32L * 1024L * 1024L
         private const val MAX_CACHE_AGE_MS = 30L * 24L * 60L * 60L * 1_000L
         private const val MAX_REFRESH_KEYS = 256
     }
