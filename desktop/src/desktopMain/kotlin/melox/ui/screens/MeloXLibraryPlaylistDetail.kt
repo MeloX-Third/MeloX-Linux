@@ -84,6 +84,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import melox.account.NeteaseSessionStore
+import melox.library.findScopedPlaylistLocation
+import melox.library.playlistTrackIdentity
+import melox.library.playlistTrackOccurrences
+import melox.library.PlaylistLocation
 import melox.library.NeteaseLibraryCache
 import melox.library.NeteaseLibraryClient
 import melox.library.NeteasePlaylistDetail
@@ -103,7 +107,7 @@ import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.theme.MeloXColors
 import java.io.IOException
 
-private enum class MeloXPlaylistSortMode { Original, Title, Artist, Album }
+
 
 /**
  * Canonical playlist detail used by Library, Home, Explore, Search and account
@@ -250,21 +254,60 @@ internal fun MeloXLibraryPlaylistDetailScreen(
     val foreground = if (palette.prefersDarkAppearance) Color.White else Color.Black
     val secondary = foreground.copy(alpha = 0.48f)
     melox.ui.desktop.MeloXCaptionSurface(palette.background, foreground)
-    val orderedSongs = remember(songs, sortMode) {
-        when (sortMode) {
-            MeloXPlaylistSortMode.Original -> songs
-            MeloXPlaylistSortMode.Title -> songs.sortedBy { it.name.lowercase() }
-            MeloXPlaylistSortMode.Artist -> songs.sortedWith(compareBy({ it.artists.lowercase() }, { it.name.lowercase() }))
-            MeloXPlaylistSortMode.Album -> songs.sortedWith(compareBy({ it.album.lowercase() }, { it.name.lowercase() }))
+    val slots = remember(songs, sortMode, searchQuery) { compactPlaylistSlots(songs, sortMode, searchQuery) }
+    val filteredSongs = remember(songs, slots) { slots.map(songs::get) }
+    // Synthetic rankings and other providers do not own this playlist's local membership.
+    val local = providerPlaylist?.id?.takeIf {
+        providedSongs == null && it == detail?.summary?.providerPlaylist?.id &&
+            it == melox.music.model.MusicResourceId(melox.music.model.MusicSource.Local, it.value)
+    }
+    val tokens = remember(local, songs) { local?.let { playlistTrackOccurrences(it, songs) }.orEmpty() }
+    val visibleTokens = remember(slots, tokens) { if (tokens.isEmpty()) emptyList() else slots.map(tokens::get) }
+    fun playVisible(index: Int, shuffle: Boolean = false) {
+        if (index !in filteredSongs.indices) return
+        val order = if (shuffle) filteredSongs.indices.shuffled() else null
+        val rows = order?.map(filteredSongs::get) ?: filteredSongs
+        if (local != null) {
+            val provenance = order?.map(visibleTokens::get) ?: visibleTokens
+            PlaybackCommands.playLocalPlaylistQueue(rows, provenance, index)
+        } else {
+            PlaybackCommands.playQueue(rows, rows[index].id, selectedQueueIndex = index,
+                onFailure = { errorMessage = it.message ?: "播放失败" })
         }
     }
-    val filteredSongs = remember(orderedSongs, searchQuery) {
-        val query = searchQuery.trim().lowercase()
-        if (query.isEmpty()) orderedSongs else orderedSongs.filter { song ->
-            song.name.lowercase().contains(query) ||
-                song.artists.lowercase().contains(query) ||
-                song.album.lowercase().contains(query)
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val queue by PlaybackCommands.queue.collectAsState()
+    val track = queue.songs.getOrNull(queue.index)?.playlistTrackIdentity()
+    val occurrence = queue.activePlaylistOccurrence
+    var locate by remember(local) { mutableStateOf<melox.ui.desktop.PlaylistLocationRequest?>(null) }
+    fun resolve() = findScopedPlaylistLocation(track, songs, filteredSongs, local, occurrence, tokens, visibleTokens)
+    fun locateCurrent() {
+        if (loading || local == null) return
+        when (resolve()) {
+            PlaylistLocation.NoTrack -> actionMessage = melox.ui.desktop.desktopString("ui.desktop.playlist.locate.no_current")
+            PlaylistLocation.OutsideList -> actionMessage = melox.ui.desktop.desktopString("ui.desktop.playlist.locate.outside")
+            PlaylistLocation.ExactOccurrenceUnavailable -> actionMessage = melox.ui.desktop.playlistOccurrenceUnavailableText(melox.settings.MeloXAppLanguage.locale)
+            else -> {
+                // Clear only if the exact requested occurrence was hidden by this filter.
+                val target = track ?: return
+                locate = melox.ui.desktop.PlaylistLocationRequest(local.value, target, occurrence)
+                if (resolve() == PlaylistLocation.HiddenByFilter) searchQuery = ""
+                actionPage = null
+                actionMessage = null
+            }
         }
+    }
+    LaunchedEffect(locate, local, track, occurrence, filteredSongs, tokens, slots, loading) {
+        val request = locate ?: return@LaunchedEffect
+        if (local?.value == request.playlistIdentity && track == request.track && occurrence == request.occurrence && !loading) {
+            val row = resolve() as? PlaylistLocation.VisibleRow
+            if (row != null) {
+                // One full-span hero precedes tracks in either one or two grid columns.
+                androidx.compose.runtime.withFrameNanos { }
+                gridState.requestScrollToItem(1 + row.rowIndex)
+            }
+        }
+        locate = null
     }
 
     val hiddenSearch = melox.settings.MeloXSettingsRuntime.playlistSearchBarHidden
@@ -343,6 +386,7 @@ internal fun MeloXLibraryPlaylistDetailScreen(
             }
 
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(if (twoColumns) 2 else 1),
                 modifier = Modifier.fillMaxSize().testTag("playlist-tracks").semantics { stateDescription = sortMode.name }.then(if (!hiddenSearch) Modifier.padding(top = 122.dp) else
                     Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
@@ -365,25 +409,8 @@ internal fun MeloXLibraryPlaylistDetailScreen(
                         secondary = secondary,
                          sourceLabel = displayed.providerPlaylist?.id?.source?.displayName
                              ?: providedSongs?.firstOrNull()?.providerTrack?.id?.source?.displayName ?: "网易云音乐",
-                        onPlay = {
-                            filteredSongs.firstOrNull()?.let { first ->
-                                PlaybackCommands.playQueue(
-                                    songs = filteredSongs,
-                                    selectedSongId = first.id,
-                                    onFailure = { errorMessage = it.message ?: "播放失败" },
-                                )
-                            }
-                        },
-                        onShuffle = {
-                            val shuffled = filteredSongs.shuffled()
-                            shuffled.firstOrNull()?.let { first ->
-                                PlaybackCommands.playQueue(
-                                    songs = shuffled,
-                                    selectedSongId = first.id,
-                                    onFailure = { errorMessage = it.message ?: "播放失败" },
-                                )
-                            }
-                        },
+                        onPlay = { playVisible(0) },
+                        onShuffle = { playVisible(0, shuffle = true) },
                         isSaved = isSaved == true,
                          showSaveAction = providedSongs == null && !isProviderPlaylist && isSaved != null && ownedPlaylistId == null,
                         onToggleSaved = {
@@ -466,14 +493,7 @@ internal fun MeloXLibraryPlaylistDetailScreen(
                             song = song,
                             index = index,
                             foreground = foreground,
-                            onClick = {
-                                PlaybackCommands.playQueue(
-                                    songs = filteredSongs,
-                                    selectedSongId = song.id,
-                                    selectedQueueIndex = index,
-                                    onFailure = { errorMessage = it.message ?: "播放失败" },
-                                )
-                            },
+                            onClick = { playVisible(index) },
                             onPlayNext = { PlaybackCommands.playNext(song) },
                             onPlayLast = { PlaybackCommands.addToQueue(song) },
                             localMoveOptions = if (!loading && !movingLocalTrack && sortMode == MeloXPlaylistSortMode.Original)
@@ -525,7 +545,7 @@ internal fun MeloXLibraryPlaylistDetailScreen(
                                 }
                             },
                         )
-                        if (song.id != filteredSongs.lastOrNull()?.id) {
+                        if (index < filteredSongs.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 66.dp, end = 20.dp),
                                 thickness = 0.6.dp,
@@ -569,6 +589,10 @@ internal fun MeloXLibraryPlaylistDetailScreen(
                     Text(description, Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState()), fontSize = 13.sp)
                 }
             }
+            if (local != null) androidx.compose.material3.TextButton(
+                onClick = ::locateCurrent, enabled = !loading,
+                modifier = Modifier.testTag("compact-local-playlist-locate"),
+            ) { Text(melox.ui.desktop.desktopString("ui.desktop.playlist.locate")) }
             if (editableLocal != null) LocalPlaylistEditMenu(localEditor, editableLocal, false) { actionPage = null }
             MeloXPlaylistSortMode.entries.forEach { mode ->
                 val label = when (mode) {
