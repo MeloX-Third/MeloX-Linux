@@ -15,7 +15,10 @@ object MeloXContentLayout {
         val order = if (source == MusicSource.Bilibili) listOf("Library", "Settings") else MeloXSettingsRuntime.tabOrder
         return order.filter { page ->
             when (page) {
-                "Home" -> source in feedSources && MeloXSettingsRuntime.homeTabEnabled
+                "Home" -> MeloXSettingsRuntime.homeTabEnabled && (source in feedSources ||
+                    (source == MusicSource.Local && (MeloXSettingsRuntime.homeTabExplicitlyEnabled ||
+                        (DesktopPageAppearancePreference.current.value == DesktopPageAppearance.Sonify &&
+                            melox.recommendation.LocalRecommendationStore.localHomePersonalizationAllowed()))))
                 "Explore" -> source in feedSources && MeloXSettingsRuntime.exploreTabEnabled
                 "Library" -> MeloXSettingsRuntime.libraryTabEnabled
                 "Podcasts" -> source == MusicSource.Netease && MeloXSettingsRuntime.podcastsEnabled && MeloXSettingsRuntime.podcastsTabPlacement
@@ -50,6 +53,18 @@ object MeloXContentLayout {
             if (MeloXSettingsRuntime.downloadsEnabled && MeloXSettingsRuntime.downloadsLibraryPlacement) add("Downloads")
         }
         else -> listOf("Playlists")
+    }
+
+    /** Setting an explicit launch tab replaces any remembered tab from a previous session. */
+    fun chooseStartupTab(tab: String) {
+        require(tab in setOf("Home", "Explore", "Library", "Settings"))
+        MeloXSettingsPreferences.setString("general_default_tab", tab)
+        MeloXSettingsPreferences.setString("general_last_tab", tab)
+    }
+
+    fun startupTab(): String = MeloXSettingsRuntime.defaultTab.let { default ->
+        if (MeloXSettingsRuntime.rememberLastTab) MeloXSettingsPreferences.string("general_last_tab", default)
+        else default
     }
 
     fun libraryLastPageKey(source: MusicSource): String = if (source == MusicSource.Netease) {

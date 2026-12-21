@@ -28,7 +28,7 @@ import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.glass.*
 import melox.ui.legal.pinnedString
-import melox.ui.navigation.MeloXBackHandler
+import melox.ui.navigation.ProfilePlaylistKeyboardRoute
 
 /** Pinned AccountHomeScreen, reached by real user-search IDs and the signed-in profile. */
 @Composable
@@ -63,9 +63,11 @@ internal fun AccountProfileScreen(userId: Long, onBack: () -> Unit) {
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { rankError = failure.message ?: pinnedString("player_rank_failed") }
     }
-    MeloXBackHandler(selectedPlaylist != null, priority = 20) { selectedPlaylist = null }
     selectedPlaylist?.let { playlist ->
-        PlaylistDetailScreen(playlist, onBack = { selectedPlaylist = null })
+        val closePlaylist = { selectedPlaylist = null }
+        ProfilePlaylistKeyboardRoute(playlist.id, onBack = closePlaylist) {
+            PlaylistDetailScreen(playlist, onBack = closePlaylist)
+        }
         return
     }
     MeloXPinnedListPage(pinnedString("account_profile_title"), onBack, MeloXBottomContentClearanceDp,
@@ -94,7 +96,7 @@ internal fun AccountProfileScreen(userId: Long, onBack: () -> Unit) {
                     onClick = { PlaybackCommands.playQueue(records.map(MeloXUserPlayRecord::song), record.song.id) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${index + 1}", Modifier.size(30.dp), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                        MeloXArtworkImage(record.song.artworkUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
+                        MeloXBrowseArtworkImage(record.song.artworkUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
                         Column(Modifier.weight(1f).padding(start = 11.dp)) {
                             Text(record.song.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(record.song.artists, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -109,7 +111,7 @@ internal fun AccountProfileScreen(userId: Long, onBack: () -> Unit) {
             playlists.forEach { playlist -> item("playlist-${playlist.id}") {
                 MeloXGlassCard(Modifier.fillMaxWidth().testTag("search-account-playlist-${playlist.id}"), onClick = { selectedPlaylist = playlist }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        MeloXArtworkImage(playlist.coverUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(54.dp).clip(RoundedCornerShape(11.dp)))
+                        MeloXBrowseArtworkImage(playlist.coverUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(54.dp).clip(RoundedCornerShape(11.dp)))
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text(playlist.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(pinnedString("player_track_count", playlist.trackCount), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -126,7 +128,7 @@ internal fun AccountProfileScreen(userId: Long, onBack: () -> Unit) {
 private fun AccountHero(profile: MeloXAccountDetail, playlistCount: Int) {
     MeloXGlassCard(Modifier.fillMaxWidth().testTag("search-account-hero")) {
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            MeloXArtworkImage(profile.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(132.dp).clip(CircleShape))
+            MeloXBrowseArtworkImage(profile.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(132.dp).clip(CircleShape))
             Text(profile.nickname, fontSize = 25.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             profile.signature?.takeIf(String::isNotBlank)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             Text(pinnedString("account_level_listens", profile.level, profile.listenSongs), color = MaterialTheme.colorScheme.onSurfaceVariant)

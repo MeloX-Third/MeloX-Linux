@@ -30,7 +30,7 @@ class MeloXOnboardingSession(
 
     fun finishConnection() {
         check(stage == MeloXOnboardingStage.Connect)
-        preferences.putBoolean("onboarding_completed", true)
+        melox.settings.DesktopShellLayoutPreference.completeConnection(preferences)
         stage = afterConnection()
     }
 

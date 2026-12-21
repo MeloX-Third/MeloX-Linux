@@ -102,6 +102,23 @@ class NeteaseMusicOperationsClient(
     private val syntheticDeviceId = randomHex(26).uppercase()
     private val authenticatedWeapi = NeteaseAuthenticatedWeapi(cookieProvider, httpClient)
 
+    /** Send one account-scoped recommendation signal. This does not maintain a local blocklist. */
+    suspend fun sendRecommendationFeedback(track: melox.music.model.MusicResourceId) = withContext(Dispatchers.IO) {
+        require(track.source == melox.music.model.MusicSource.Netease) { "Only a NetEase song can submit recommendation feedback" }
+        val songId = requireNotNull(track.value.toLongOrNull()?.takeIf { it > 0 }) { "Invalid NetEase song ID" }
+        val singleAttempt = httpClient.newBuilder().retryOnConnectionFailure(false)
+            .followRedirects(false).followSslRedirects(false)
+            .authenticator(okhttp3.Authenticator.NONE).proxyAuthenticator(okhttp3.Authenticator.NONE)
+            .build()
+        val receipt = NeteaseAuthenticatedWeapi(cookieProvider, singleAttempt).postOnce(
+            "/api/v2/discovery/recommend/dislike",
+            JSONObject().put("resId", songId).put("resType", 4).put("sceneType", 1),
+            kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job],
+        )
+        if (receipt.optInt("code", -1) !in 200..299) throw IOException("NetEase feedback receipt was not acknowledged")
+        Unit
+    }
+
     suspend fun setSongLiked(songId: Long, liked: Boolean) = withContext(Dispatchers.IO) {
         ensureLoggedIn()
         eapi(
@@ -125,6 +142,16 @@ class NeteaseMusicOperationsClient(
             eapi(path, JSONObject().put("op", spec.operation).put("pid", spec.playlistId)
                 .put("trackIds", "[\"$id\",\"$id\"]").put("imme", "true"), true)
         }
+        Unit
+    }
+
+    /** Migration never retries an ambiguous append; the user can inspect the acknowledged count. */
+    internal suspend fun addSongToPlaylistOnce(songId: Long, playlistId: Long) = withContext(Dispatchers.IO) {
+        val spec = neteasePlaylistMutationSpec(songId, playlistId, "add")
+        ensureLoggedIn()
+        eapi("/api/v1/playlist/manipulate/tracks", JSONObject().put("op", spec.operation)
+            .put("pid", spec.playlistId).put("trackIds", JSONArray().put(spec.songId.toString()).toString())
+            .put("imme", "true"), true)
         Unit
     }
 

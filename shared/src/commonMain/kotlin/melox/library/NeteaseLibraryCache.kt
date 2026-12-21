@@ -4,6 +4,8 @@ import melox.platform.meloXDataDir
 import melox.model.SearchSong
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,13 +13,60 @@ import org.json.JSONObject
 /** Persistent metadata cache with one network refresh per cold-start process. */
 class NeteaseLibraryCache(private val directory: File = File(meloXDataDir(), "netease_library_cache")) {
 
-    suspend fun loadSnapshot(userId: Long): NeteaseLibrarySnapshot? = readJson(
-        file = File(directory, "library_$userId.json"),
-        decode = ::decodeSnapshot,
-    )
+    suspend fun loadSnapshot(userId: Long): NeteaseLibrarySnapshot? =
+        snapshotWrites.withLock { loadSnapshotWhileLocked(userId) }
+
+    private fun snapshotFile(userId: Long) = File(directory, "library_$userId.json")
+
+    private suspend fun loadSnapshotWhileLocked(userId: Long): NeteaseLibrarySnapshot? =
+        readJson(snapshotFile(userId), ::decodeSnapshot)
 
     suspend fun saveSnapshot(userId: Long, snapshot: NeteaseLibrarySnapshot) {
-        writeJson(File(directory, "library_$userId.json")) { encodeSnapshot(snapshot) }
+        snapshotWrites.withLock { writeJson(snapshotFile(userId)) { encodeSnapshot(snapshot) } }
+    }
+
+    /** A transient order-source failure must not replace a verified offline snapshot. */
+    suspend fun saveRefreshedSnapshot(userId: Long, snapshot: NeteaseLibrarySnapshot) {
+        snapshotWrites.withLock {
+            if (snapshot.favoriteOrderedIds == null && loadSnapshotWhileLocked(userId)?.favoriteOrderedIds != null) return
+            writeJson(snapshotFile(userId)) { encodeSnapshot(snapshot) }
+        }
+    }
+
+    /**
+     * The wide screen requests only the visible section. It must not manufacture a full snapshot
+     * or extend the lifetime of untouched history, favorites, or playlists by refreshing one field.
+     */
+    suspend fun updateExistingLibrarySnapshot(
+        userId: Long,
+        checkOwner: () -> Unit,
+        update: (NeteaseLibrarySnapshot) -> NeteaseLibrarySnapshot,
+    ) = withContext(Dispatchers.IO) {
+        checkOwner()
+        snapshotWrites.withLock {
+            checkOwner()
+            val file = snapshotFile(userId)
+            val originalTimestamp = file.lastModified()
+            val original = loadSnapshotWhileLocked(userId) ?: return@withLock
+            val next = update(original)
+            if (original == next) return@withLock
+            // The cache's normal writer and budget remain authoritative. Other legacy section
+            // readers keep the same total snapshot age as before this partial update.
+            val encoded = encodeSnapshot(next)
+            val temporary = File.createTempFile(file.name + ".", ".tmp", directory)
+            try {
+                temporary.writeText(encoded.toString())
+                if (originalTimestamp <= 0 || !temporary.setLastModified(originalTimestamp)) return@withLock
+                checkOwner()
+                try {
+                    java.nio.file.Files.move(temporary.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    // Keep the previous snapshot intact if we cannot uphold this guarded replacement.
+                    return@withLock
+                }
+            } finally { temporary.delete() }
+        }
     }
 
     suspend fun loadPlaylistDetail(playlistId: Long): NeteasePlaylistDetail? = readJson(
@@ -90,17 +139,10 @@ class NeteaseLibraryCache(private val directory: File = File(meloXDataDir(), "ne
         pruneCache()
     }
 
-    private fun pruneCache() {
-        val files = directory.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
-            .sortedByDescending(File::lastModified)
-        var retainedBytes = 0L
-        files.forEachIndexed { index, cached ->
-            retainedBytes += cached.length()
-            if (index >= MAX_CACHE_FILES || retainedBytes > MAX_CACHE_BYTES) cached.delete()
-        }
-    }
+    private fun pruneCache() = DesktopLibraryCacheBudget.applyTo(directory)
 
     companion object {
+        private val snapshotWrites = Mutex()
         private val refreshedLibraries = mutableSetOf<Long>()
         private val refreshedPlaylists = mutableSetOf<Long>()
         private val refreshedHomes = mutableSetOf<String>()
@@ -128,15 +170,27 @@ class NeteaseLibraryCache(private val directory: File = File(meloXDataDir(), "ne
             return true
         }
 
-        private const val MAX_CACHE_FILES = 128
-        private const val MAX_CACHE_BYTES = 32L * 1024L * 1024L
         private const val MAX_CACHE_AGE_MS = 30L * 24L * 60L * 60L * 1_000L
         private const val MAX_REFRESH_KEYS = 256
     }
 }
 
-private fun encodeSnapshot(value: NeteaseLibrarySnapshot) = JSONObject().put("playlists", encodePlaylists(value.playlists)).put("likedSongs", encodeSongs(value.likedSongs)).put("recentSongs", encodeSongs(value.recentSongs)).put("likedPlaylistId", value.likedPlaylistId)
-private fun decodeSnapshot(value: JSONObject) = NeteaseLibrarySnapshot(decodePlaylists(value.optJSONArray("playlists") ?: JSONArray()), decodeSongs(value.optJSONArray("likedSongs") ?: JSONArray()), decodeSongs(value.optJSONArray("recentSongs") ?: JSONArray()), value.optLong("likedPlaylistId", -1L).takeIf { it > 0L })
+private fun encodeSnapshot(value: NeteaseLibrarySnapshot) = JSONObject()
+    .put("playlists", encodePlaylists(value.playlists))
+    .put("likedSongs", encodeSongs(value.likedSongs))
+    .put("recentSongs", encodeSongs(value.recentSongs))
+    .put("likedPlaylistId", value.likedPlaylistId)
+    .apply { value.favoriteOrderedIds?.let { put("favoriteOrderedIds", JSONArray(it)) } }
+
+private fun decodeSnapshot(value: JSONObject) = NeteaseLibrarySnapshot(
+    playlists = decodePlaylists(value.optJSONArray("playlists") ?: JSONArray()),
+    likedSongs = decodeSongs(value.optJSONArray("likedSongs") ?: JSONArray()),
+    recentSongs = decodeSongs(value.optJSONArray("recentSongs") ?: JSONArray()),
+    likedPlaylistId = value.optLong("likedPlaylistId", -1L).takeIf { it > 0L },
+    favoriteOrderedIds = value.optJSONArray("favoriteOrderedIds")?.let { array ->
+        mergeLikedSongIds(emptyList(), List(array.length()) { array.optLong(it) })
+    },
+)
 
 private fun encodePlaylistDetail(value: NeteasePlaylistDetail) = JSONObject()
     .put("summary", encodePlaylist(value.summary))
@@ -170,6 +224,7 @@ private fun encodePlaylist(value: NeteasePlaylistSummary) = JSONObject()
     .put("playCount", value.playCount)
     .put("description", value.description)
     .put("copywriter", value.copywriter)
+    .put("specialType", value.specialType)
 
 private fun decodePlaylist(value: JSONObject) = NeteasePlaylistSummary(
     id = value.getLong("id"),
@@ -181,6 +236,7 @@ private fun decodePlaylist(value: JSONObject) = NeteasePlaylistSummary(
     playCount = value.optLong("playCount"),
     description = value.optNullableString("description"),
     copywriter = value.optNullableString("copywriter"),
+    specialType = value.optInt("specialType", -1).takeIf { it >= 0 },
 )
 
 private fun encodeAlbums(values: List<melox.network.MeloXAlbumSummary>) = JSONArray().apply {

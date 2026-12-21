@@ -52,6 +52,7 @@ internal object SpotifyJsonMapper {
             durationMs = value.optLong("duration_ms").takeIf { it > 0L },
             availability = if (value.optBoolean("is_playable", true)) TrackAvailability.Playable
             else TrackAvailability.RegionRestricted,
+            isrc = melox.music.model.catalogRecordingCode(value.optJSONObject("external_ids")?.optString("isrc")),
             providerMetadata = ProviderTrackMetadata.Spotify(
                 trackId = id,
                 isrc = value.optJSONObject("external_ids")?.optString("isrc")?.takeIf(String::isNotBlank),

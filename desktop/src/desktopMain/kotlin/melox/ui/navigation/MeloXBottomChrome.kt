@@ -5,6 +5,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +21,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -50,6 +57,8 @@ import melox.ui.glass.meloXLiquidCaptureLayer
 import melox.ui.glass.rememberMeloXLayerBackdrop
 import melox.ui.glass.meloXRecordBackdrop
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -173,7 +182,7 @@ fun MeloXBottomChrome(
                 val selectionTravelWidthPx = (tabBarMaxWidthPx - selectionEdgeInsetPx * 2f).coerceAtLeast(1f)
                 val tabCount = primaryTabs.size.coerceAtLeast(1)
                 val selectionSegmentPx = selectionTravelWidthPx / tabCount.toFloat()
-                val selectionWidth = (maxWidth - selectionEdgeInset * 2f) / tabCount.toFloat()
+                val selectionWidth = with(density) { selectionSegmentPx.toDp() }
                 val dropletHeight = (navHeight - 8.dp).coerceAtLeast(1.dp)
                 val dropletWidth = (selectionWidth * 1.15f + 2.dp)
                     .coerceAtMost(selectionWidth + 12.dp).coerceAtLeast(1.dp)
@@ -193,20 +202,17 @@ fun MeloXBottomChrome(
                         visibilityThreshold = 0.001f,
                         initialScale = 1f,
                         pressedScale = 78f / 56f,
-                        onTap = { position ->
+                        // Child tabs own taps and keyboard. Only an actual drag commits here.
+                        onDragStopped = {
                             if (currentProgress < 0.56f) {
-                                val index = ((position.x - currentSelectionEdgeInsetPx) / currentSelectionSegmentPx)
-                                    .toInt()
-                                    .coerceIn(0, tabCount - 1)
-                                currentOnSelect(currentPrimaryTabs[index])
-                            } else if (currentProgress >= 0.68f) {
-                                currentOnSelect(currentSelectedTab)
+                                val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
+                                animateToValue(target.toFloat())
+                                currentPrimaryTabs.getOrNull(target)?.let(currentOnSelect)
                             }
                         },
-                        onDragStopped = {
-                            val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
-                            animateToValue(target.toFloat())
-                            currentOnSelect(currentPrimaryTabs[target])
+                        onDragCancelled = {
+                            val prior = currentPrimaryTabs.indexOf(currentSelectedTab).coerceAtLeast(0)
+                            animateToValue(prior.toFloat())
                         },
                         onDrag = { _, dragAmount ->
                             updateValue(
@@ -239,7 +245,7 @@ fun MeloXBottomChrome(
                     Modifier
                         .fillMaxSize()
                         .then(dockHighlight.gestureModifier)
-                        .then(dampedDock.modifier),
+                        .then(if (dockExpanded && tabCount > 1) dampedDock.modifier else Modifier),
                 ) {
                     Box(
                         Modifier
@@ -265,6 +271,7 @@ fun MeloXBottomChrome(
                                     title = tab.label,
                                     glyph = tab.toSymbol(),
                                     selected = frostedGlass && selectedTab == tab,
+                                    semanticSelected = selectedTab == tab,
                                     labelAlpha = labelAlpha,
                                     interactive = dockExpanded,
                                     modifier = Modifier.testTag("root-tab:${tab.name}"),
@@ -279,7 +286,7 @@ fun MeloXBottomChrome(
                                      .fillMaxSize()
                                      .graphicsLayer { alpha = compactLayerAlpha }
                                      .zIndex(2f)
-                                     .then(if (compactLayerAlpha > 0.5f) Modifier.clickable { onSelect(selectedTab) } else Modifier),
+                                     .then(if (compactLayerAlpha > 0.5f) Modifier.rootKeyboardFocus().clickable(role = Role.Button) { onSelect(selectedTab) } else Modifier),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 MeloXSymbolIcon(
@@ -362,9 +369,13 @@ fun MeloXBottomChrome(
                         surfaceColor = bottomGlassSurfaceColor(),
                         dark = dark,
                     )
-                    .clickable(
+                    .rootKeyboardFocus()
+                    .semantics { contentDescription = melox.ui.desktop.desktopString("ui.navigation.search") }
+                    .selectable(
+                        selected = selectedTab == AppTab.Search,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        role = Role.Tab,
                     ) { onSelect(AppTab.Search) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -393,7 +404,9 @@ private fun MeloXVerticalNavigation(selectedTab: AppTab, tabs: List<AppTab>, onS
                 if (tab == AppTab.Search && compactProgress > .5f && reserveMiniSlot) Spacer(Modifier.height(56.dp))
                 val color = if (tab == selectedTab) MeloXSystemColors.Red else MaterialTheme.colorScheme.onSurface
                 Column(Modifier.fillMaxWidth().height(56.dp).testTag("root-tab:${tab.name}")
-                    .clickable { onSelect(tab) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    .rootKeyboardFocus()
+                    .selectable(selected = tab == selectedTab, role = Role.Tab) { onSelect(tab) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     MeloXSymbolIcon(tab.toSymbol(), size = 24, color = color)
                     Text(tab.label, fontSize = 10.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = color)
                 }
@@ -408,6 +421,7 @@ private fun RowScope.RootTabButton(
     glyph: MeloXSymbol,
     selected: Boolean,
     labelAlpha: Float,
+    semanticSelected: Boolean = selected,
     interactive: Boolean = true,
     scale: Float = 1f,
     modifier: Modifier = Modifier,
@@ -427,14 +441,16 @@ private fun RowScope.RootTabButton(
             .weight(1f)
             .fillMaxHeight()
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .padding(horizontal = 4.dp, vertical = 4.dp)
             .then(
-                if (interactive) Modifier.clickable(
+                if (interactive) Modifier.rootKeyboardFocus().selectable(
+                    selected = semanticSelected,
                     interactionSource = null,
                     indication = null,
+                    role = Role.Tab,
                     onClick = onClick,
                 ) else Modifier,
-            ),
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -452,6 +468,14 @@ private fun RowScope.RootTabButton(
             color = foreground,
         )
     }
+}
+
+/** The selected glass marker and the keyboard focus outline serve different purposes. */
+private fun Modifier.rootKeyboardFocus(): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    onFocusChanged { focused = it.isFocused }
+        .border(2.dp, if (focused && keyboard) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp))
 }
 
 fun AppTab.toSymbol(): MeloXSymbol = when (this) {

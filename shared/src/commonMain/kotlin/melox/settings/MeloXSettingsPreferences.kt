@@ -27,6 +27,10 @@ object MeloXSettingsPreferences {
     }
 
     fun setBoolean(key: String, value: Boolean) {
+        if (key == "system_font") {
+            setString("system_font_scope", if (value) MeloXFontPolicy.SCOPE_NON_LYRICS else MeloXFontPolicy.SCOPE_OFF)
+            return
+        }
         prefs().putBoolean(key, value)
         if (key == "download_lyrics") getPreferences("melox_downloads").putBoolean(key, value)
         if (key.startsWith("equalizer_")) melox.playback.MeloXEqualizerSettings.refresh()
@@ -56,15 +60,20 @@ object MeloXSettingsPreferences {
             "player_frosted_glass" -> MeloXSettingsRuntime.frostedGlassEnabled = value
             "player_keep_screen_on" -> MeloXSettingsRuntime.keepScreenOn = value
             "lyrics_translation" -> MeloXSettingsRuntime.showLyricTranslation = value
-            "general_desktop_layout" -> MeloXSettingsRuntime.desktopLayoutEnabled = value
+            DesktopShellLayoutPreference.LEGACY_KEY -> DesktopShellLayoutPreference.legacyPreferenceEdited(value)
             "windows_close_to_tray" -> MeloXSettingsRuntime.closeToTrayEnabled = value
             "windows_immersive_caption" -> MeloXSettingsRuntime.immersiveCaptionEnabled = value
             "general_split_screen" -> MeloXSettingsRuntime.splitScreenEnabled = value
-            "lyrics_auto_select" -> MeloXSettingsRuntime.automaticLyricSelectionEnabled = value
+            "lyrics_auto_select" -> {
+                val changed = MeloXSettingsRuntime.automaticLyricSelectionEnabled != value
+                MeloXSettingsRuntime.automaticLyricSelectionEnabled = value
+                if (changed && !value) melox.lyrics.MeloXLyricsLoad.shared.cancelLocalAutomaticLoads()
+            }
             "bilibili_lyric_audio_alignment" -> MeloXSettingsRuntime.bilibiliLyricAudioAlignmentEnabled = value
             "experimental_lyric_strong_binding" -> MeloXSettingsRuntime.lyricStrongBindingEnabled = value
             "lyrics_romanization" -> MeloXSettingsRuntime.showLyricRomanization = value
             "lyrics_word_by_word" -> MeloXSettingsRuntime.lyricWordByWordEnabled = value
+            "lyrics_qq_bracket_backing" -> MeloXSettingsRuntime.qqBracketBackingVocals = value
             "lyrics_pseudo_timing" -> MeloXSettingsRuntime.lyricPseudoTimingEnabled = value
             "lyrics_tap_seek" -> MeloXSettingsRuntime.lyricTapSeekEnabled = value
             "lyrics_long_press_share" -> MeloXSettingsRuntime.lyricLongPressShareEnabled = value
@@ -89,7 +98,10 @@ object MeloXSettingsPreferences {
             "lyrics_notification_dismiss_paused" -> MeloXSettingsRuntime.lyricNotificationDismissWhenPaused = value
             "floating_lyrics_enabled" -> MeloXSettingsRuntime.floatingLyricsEnabled = value
             "floating_lyrics_high_contrast" -> MeloXSettingsRuntime.floatingHighContrast = value
-            "tab_home" -> MeloXSettingsRuntime.homeTabEnabled = value
+            "tab_home" -> {
+                MeloXSettingsRuntime.homeTabEnabled = value
+                MeloXSettingsRuntime.homeTabExplicitlyEnabled = value
+            }
             "home_quick_actions" -> MeloXSettingsRuntime.homeQuickActionsEnabled = value
             "home_playlists" -> MeloXSettingsRuntime.homePlaylistsEnabled = value
             "home_new_songs" -> MeloXSettingsRuntime.homeNewSongsEnabled = value
@@ -109,7 +121,7 @@ object MeloXSettingsPreferences {
             "playback_heart_mode_on_launch" -> MeloXSettingsRuntime.startsHeartModeOnLaunch = value
             "immersive_playback" -> MeloXSettingsRuntime.immersivePlaybackEnabled = value
             "player_show_quality_tip" -> MeloXSettingsRuntime.showPlayerQualityTip = value
-            "system_font" -> MeloXSettingsRuntime.systemFontEnabled = value
+            "playback_show_volume_slider" -> MeloXSettingsRuntime.showVolumeSlider = value
         }
     }
 
@@ -187,6 +199,20 @@ object MeloXSettingsPreferences {
     }
 
     fun setString(key: String, value: String) {
+        if (key == DesktopPageAppearancePreference.storageKey) {
+            prefs().putString(key, value)
+            DesktopPageAppearancePreference.reload()
+            return
+        }
+        if (key == "player_custom_background_path") MeloXSettingsRuntime.customBackgroundPath = value
+        if (key == "system_font_scope") {
+            val scope = MeloXFontPolicy.resolve(value, prefs().getBoolean("system_font", false))
+            val systemUi = MeloXFontPolicy.usesSystemUiFont(scope)
+            prefs().putValues(mapOf(key to scope, "system_font" to systemUi.toString()))
+            MeloXSettingsRuntime.systemFontScope = scope
+            MeloXSettingsRuntime.systemFontEnabled = systemUi
+            return
+        }
         prefs().putString(key, value)
         if (key.startsWith("equalizer_")) melox.playback.MeloXEqualizerSettings.refresh()
         when (key) {
@@ -225,7 +251,7 @@ object MeloXSettingsPreferences {
                     MeloXPlayerBackgroundMode.valueOf(value)
                 }.getOrDefault(MeloXPlayerBackgroundMode.FlowingLight)
                 MeloXSettingsRuntime.flowingBackdropEnabled =
-                    MeloXSettingsRuntime.playerBackgroundMode != MeloXPlayerBackgroundMode.BlurredArtwork
+                    MeloXSettingsRuntime.playerBackgroundMode.let { it != MeloXPlayerBackgroundMode.BlurredArtwork && it != MeloXPlayerBackgroundMode.CustomImage }
             }
             "player_shell" -> MeloXSettingsRuntime.playerShell = runCatching {
                 MeloXPlayerShell.valueOf(value)
@@ -266,6 +292,7 @@ object MeloXSettingsPreferences {
 
     fun reset() {
         prefs().clear()
+        DesktopPageAppearancePreference.reload()
         melox.playback.MeloXEqualizerSettings.resetLegacyOverrides()
         MeloXSettingsRuntime.initialize(force = true)
     }

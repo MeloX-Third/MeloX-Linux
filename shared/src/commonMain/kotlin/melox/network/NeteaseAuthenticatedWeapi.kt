@@ -52,7 +52,18 @@ internal class NeteaseAuthenticatedWeapi(
         throw IOException("网易云 WEAPI 请求失败", lastError)
     }
 
-    private fun requestOnce(uri: String, data: JSONObject, rawCookie: String, owner: kotlinx.coroutines.Job?): JSONObject {
+    /** A user-confirmed feedback write must not be replayed after an empty or ambiguous response. */
+    fun postOnce(uri: String, data: JSONObject, owner: kotlinx.coroutines.Job? = null): JSONObject {
+        owner?.ensureActive()
+        val cookie = cookieProvider()
+        if (!NeteaseSessionStore.containsMusicU(cookie)) throw IOException("请先登录网易云音乐")
+        return requestOnce(uri, data, cookie, owner, singleAttempt = true)
+    }
+
+    private fun requestOnce(
+        uri: String, data: JSONObject, rawCookie: String, owner: kotlinx.coroutines.Job?,
+        singleAttempt: Boolean = false,
+    ): JSONObject {
         val cookies = NeteaseSessionStore.parseCookie(rawCookie).toMutableMap()
         val csrf = cookies["__csrf"].orEmpty()
         val payload = JSONObject(data.toString()).put("csrf_token", csrf)
@@ -64,13 +75,20 @@ internal class NeteaseAuthenticatedWeapi(
         val encSecKey = rsaEncrypt(secret)
         val path = uri.replace("/api/", "/weapi/")
 
+        val form = FormBody.Builder().add("params", params).add("encSecKey", encSecKey).build()
+        val requestBody = if (!singleAttempt) form else object : okhttp3.RequestBody() {
+            override fun contentType(): okhttp3.MediaType? = form.contentType()
+            override fun contentLength(): Long = form.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = form.writeTo(sink)
+            override fun isOneShot(): Boolean = true
+        }
         val request = Request.Builder()
             .url("https://music.163.com$path")
             .header("Accept", "*/*")
             .header("User-Agent", WEB_USER_AGENT)
             .header("Referer", "https://music.163.com")
             .header("Cookie", processedCookie(cookies, uri))
-            .post(FormBody.Builder().add("params", params).add("encSecKey", encSecKey).build())
+            .post(requestBody)
             .build()
 
         return httpClient.executeOwned(request, owner) { response ->

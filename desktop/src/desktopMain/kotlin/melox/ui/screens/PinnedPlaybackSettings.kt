@@ -21,6 +21,7 @@ internal fun qualityTitle(quality: MusicQuality) = pinnedString("settings_qualit
     MusicQuality.Standard -> "standard"; MusicQuality.High -> "high"; MusicQuality.Lossless -> "lossless"
     MusicQuality.HiResolution -> "hires"; MusicQuality.HighDefinitionSurround -> "surround"
     MusicQuality.ImmersiveSurround -> "immersive"; MusicQuality.UltraClearMaster -> "master"
+    MusicQuality.Dolby -> "dolby"
 })
 
 @Composable
@@ -35,6 +36,8 @@ internal fun PinnedPlaybackSettings() {
             MeloXSettingsPreferences.setString("playback_volume_mode", it.name)
         }
         SettingsToggleRow("settings_allow_other_apps", "playback_allow_other_apps", false, enabled = false)
+        SettingsToggleRow("settings_show_volume_slider", "playback_show_volume_slider", true,
+            subtitle = pinnedString("settings_show_volume_slider_note"))
         SettingsToggleRow("settings_remember_player_page", "playback_remember_page", true)
         SettingsToggleRow("settings_save_queue_on_exit", "playback_save_queue", true)
         SettingsToggleRow("settings_remember_last_song", "playback_remember_last_song", true)
@@ -63,7 +66,11 @@ internal fun PinnedPlaybackSettings() {
 @Composable
 private fun PinnedAutoMixSettings() {
     var settings by remember { mutableStateOf(MeloXAutoMixSettings.read()) }
-    fun refresh() { settings = MeloXAutoMixSettings.read() }
+    var skipQuietOpening by remember { mutableStateOf(MeloXPlaybackModePreferences.skipQuietOpeningExplicitlyEnabled()) }
+    fun refresh() {
+        settings = MeloXAutoMixSettings.read()
+        skipQuietOpening = MeloXPlaybackModePreferences.skipQuietOpeningExplicitlyEnabled()
+    }
     val modes = MeloXPlaybackModeRuntime
     var intro by remember { mutableStateOf(false) }
     SettingsGlassGroup {
@@ -87,7 +94,7 @@ private fun PinnedAutoMixSettings() {
                 MeloXPlaybackModePreferences.setAutoMixString("automix_mode", it.name); refresh()
             }
             if (settings.mode == MeloXAutoMixMode.Smart) {
-                SettingsExternalToggleRow(pinnedString("settings_skip_quiet_opening"), settings.skipQuietOpening, "automix_skip_quiet_opening") {
+                SettingsExternalToggleRow(pinnedString("settings_skip_quiet_opening"), skipQuietOpening, "automix_skip_quiet_opening") {
                     MeloXPlaybackModePreferences.setAutoMixBoolean("automix_skip_quiet_opening", it); refresh()
                 }
                 // v0.6.5 hardcodes these labels in SettingsScreen.kt:1314–1327.

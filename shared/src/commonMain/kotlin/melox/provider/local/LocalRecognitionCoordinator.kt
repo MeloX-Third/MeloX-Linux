@@ -41,12 +41,14 @@ class LocalRecognitionCoordinator(
             }.minByOrNull { if (local.durationMs > 0 && it.durationMs > 0) abs(it.durationMs - local.durationMs) else Long.MAX_VALUE }
                 ?: candidates.firstOrNull()
         }?.let { search.ensureArtwork(it) }
-        if (matched != null) {
-            repository.updateRecognition(fileKey, matched)
-            try { AmlldbLyricsClient().lyrics(matched.id)?.let { repository.updateLyrics(fileKey, it) } }
+        val saved = matched?.let { song ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { repository.updateRecognition(local, song) }
+        }
+        if (matched != null && saved != null) {
+            try { AmlldbLyricsClient().lyrics(matched.id)?.let { repository.updateRecognizedLyrics(saved, it) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Fingerprint match remains valid when optional lyrics are unavailable. */ }
         }
-        return LocalRecognitionOutcome(repository.track(fileKey) ?: local, matched)
+        return LocalRecognitionOutcome(repository.track(fileKey) ?: local, matched.takeIf { saved != null })
     }
 }

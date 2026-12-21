@@ -51,21 +51,30 @@ object LyricTimelineProcessor {
     fun activeTimedLineIndexes(document: LyricsDocument, positionMs: Long): Set<Int> =
         document.lines.mapIndexedNotNull { index, line ->
             index.takeIf {
-                positionMs >= line.timeMs && positionMs < effectiveLineEndMs(line)
+                positionMs >= leadStartMs(line) && positionMs < effectiveLineEndMs(line)
             }
         }.toSet()
 
+    private fun leadStartMs(line: LyricLine): Long =
+        if (line.accompaniment.isEmpty()) line.timeMs else line.authoredVocalOnsetMs()
+
     private fun effectiveLineEndMs(line: LyricLine): Long {
-        val durationEnd = line.durationMs?.takeIf { it > 0L }?.let { line.timeMs + it } ?: line.timeMs
-        val syllableEnd = line.syllables.maxOfOrNull(LyricSyllable::endTimeMs) ?: line.timeMs
-        val accompanimentEnd = line.accompaniment.maxOfOrNull { accompaniment ->
-            maxOf(
-                accompaniment.durationMs?.takeIf { it > 0L }
-                    ?.let { accompaniment.timeMs + it } ?: accompaniment.timeMs,
-                accompaniment.syllables.maxOfOrNull(LyricSyllable::endTimeMs) ?: accompaniment.timeMs,
-            )
+        val durationEnd = line.durationMs?.takeIf { it > 0L }?.let {
+            if (line.timeMs > Long.MAX_VALUE - it) Long.MAX_VALUE else line.timeMs + it
         } ?: line.timeMs
-        return maxOf(durationEnd, syllableEnd, accompanimentEnd).coerceAtLeast(line.timeMs + 1L)
+        val syllableEnd = line.syllables.filter(LyricSyllable::hasAuthoredTime).maxOfOrNull(LyricSyllable::endTimeMs)
+        // A provider paragraph can include the complete following voice. Its
+        // backing duration must not move the active lead highlight or scroll focus.
+        val end = if (line.accompaniment.isNotEmpty() && syllableEnd != null) syllableEnd
+            else maxOf(durationEnd, syllableEnd ?: line.timeMs)
+        return end.coerceAtLeast(leadStartMs(line).coerceAtMost(Long.MAX_VALUE - 1L) + 1L)
+    }
+
+    internal fun accompanimentEndMs(vocal: LyricAccompaniment): Long = LyricVocalCue.bounds(vocal).second
+
+    internal fun accompanimentIsActive(vocal: LyricAccompaniment, positionMs: Long): Boolean {
+        val (start, end) = LyricVocalCue.bounds(vocal)
+        return positionMs >= start && positionMs < end
     }
 
     /** Absolute song position of the next line or word boundary, if one exists. */
@@ -77,6 +86,7 @@ object LyricTimelineProcessor {
         }
         document.lines.forEach { line ->
             consider(line.timeMs)
+            consider(leadStartMs(line))
             if (line.durationMs != null || line.syllables.isNotEmpty() || line.accompaniment.isNotEmpty()) {
                 consider(effectiveLineEndMs(line))
             }
@@ -85,7 +95,10 @@ object LyricTimelineProcessor {
                 consider(syllable.endTimeMs)
             }
             line.accompaniment.forEach { accompaniment ->
+                val (start, end) = LyricVocalCue.bounds(accompaniment)
                 consider(accompaniment.timeMs)
+                consider(start)
+                consider(end)
                 accompaniment.syllables.forEach { syllable ->
                     consider(syllable.startTimeMs)
                     consider(syllable.endTimeMs)

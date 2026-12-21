@@ -22,8 +22,13 @@ fun showSystemAudioOutputSwitcher() {
         "当前会话没有桌面音频输出设置窗口"
     }
     val path = System.getenv("PATH").orEmpty().split(File.pathSeparator)
-    val command = listOf(listOf("pavucontrol"), listOf("gnome-control-center", "sound"), listOf("systemsettings", "kcm_pulseaudio"))
-        .firstOrNull { args -> path.any { File(it, args.first()).canExecute() } }
-        ?: error("未找到系统音频输出设置")
+    val command = selectLinuxSystemAudioOutputCommand(path) ?: error("未找到系统音频输出设置")
     ProcessBuilder(command).start()
 }
+
+/** Select a supported command from a supplied search path without starting any process. */
+internal fun selectLinuxSystemAudioOutputCommand(path: List<String>): List<String>? =
+    listOf(listOf("pavucontrol"), listOf("gnome-control-center", "sound"), listOf("systemsettings", "kcm_pulseaudio"))
+        .firstOrNull { args -> path.any { directory ->
+            File(directory, args.first()).let { executable -> executable.isFile && executable.canExecute() }
+        } }

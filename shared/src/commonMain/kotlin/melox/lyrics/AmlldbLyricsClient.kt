@@ -1,5 +1,7 @@
 package melox.lyrics
 
+import melox.network.DesktopTrafficCategory
+import melox.network.trafficCategory
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -52,7 +54,8 @@ class AmlldbLyricsClient(
             val jobs = requests.map { (request, official) ->
                 launch {
                     val document = try {
-                        val body = httpClient.newCall(request.newBuilder().header("User-Agent", "MeloX-Windows").build()).text()
+                        val body = httpClient.newCall(request.newBuilder().trafficCategory(DesktopTrafficCategory.Lyrics)
+                            .header("User-Agent", "MeloX-Windows").build()).text()
                         val ttml = if (official) body?.let { JSONObject(it).optJSONObject("data")?.optString("lyrics") } else body
                         ttml?.takeIf { it.contains("http://www.w3.org/ns/ttml") }
                             ?.let { TtmlLyricsParser.parse(it, preference) }?.takeIf { it.lines.isNotEmpty() }

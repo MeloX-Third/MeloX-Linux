@@ -32,13 +32,27 @@ internal object MeloXArtworkMemoryCache {
  * Publication/lease release occurs on the UI dispatcher, outside drawing.
  */
 @Composable
-internal fun rememberMeloXArtworkBitmap(key: String?, decode: () -> ImageBitmap?): ImageBitmap? {
+internal fun rememberMeloXArtworkBitmap(key: String?, decode: () -> ImageBitmap?): ImageBitmap? =
+    rememberMeloXArtworkBitmap(key, cacheAllowed = true, decode = decode)
+
+@Composable
+internal fun rememberMeloXArtworkBitmap(key: String?, cacheAllowed: Boolean, decode: () -> ImageBitmap?): ImageBitmap? {
     var bitmap by remember(key) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(key) {
+    LaunchedEffect(key, cacheAllowed) {
         if (key.isNullOrBlank()) return@LaunchedEffect
         var unpublished: ImageBitmap? = null
         var lease: MeloXResourceLruCache.Lease<ImageBitmap>? = null
         try {
+            if (!cacheAllowed) {
+                // A managed offline cover is reread on re-entry so a deleted or replaced
+                // download cannot survive as an unrelated in-memory cache hit.
+                MeloXArtworkMemoryCache.decodePermits.withPermit {
+                    withContext(Dispatchers.IO) { unpublished = decode() }
+                }
+                bitmap = unpublished ?: return@LaunchedEffect
+                awaitCancellation()
+                return@LaunchedEffect
+            }
             lease = MeloXArtworkMemoryCache.acquire(key)
             if (lease == null) {
                 MeloXArtworkMemoryCache.decodePermits.withPermit {

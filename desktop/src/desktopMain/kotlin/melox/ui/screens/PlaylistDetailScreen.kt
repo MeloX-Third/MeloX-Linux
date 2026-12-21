@@ -1,5 +1,10 @@
 package melox.ui.screens
 
+import melox.ui.desktop.DesktopPlaylistLocation
+import melox.ui.desktop.DesktopLocalPlaylistMove
+import melox.ui.desktop.desktopLocalPlaylistMoves
+import melox.provider.local.LocalProvider
+import melox.music.provider.loadAllPlaylistTracks
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -29,6 +34,9 @@ import melox.library.NeteaseLibraryClient
 import melox.library.NeteasePlaylistDetail
 import melox.library.NeteasePlaylistSummary
 import melox.model.SearchSong
+import melox.library.playlistTrackOccurrences
+import melox.library.playlistTrackIdentity
+import melox.music.model.MusicSource
 import melox.music.provider.MeloXLegacyUiBridge
 import melox.music.provider.MeloXMusicProviders
 import melox.music.provider.PlaylistCapability
@@ -59,12 +67,14 @@ private fun formatTotalDuration(ms: Long): String {
 fun PlaylistDetailScreen(
     playlist: NeteasePlaylistSummary,
     onBack: () -> Unit,
+    onProviderPlaylistChanged: () -> Unit = {},
 ) {
     if (!MeloXSettingsRuntime.desktopLayoutEnabled) {
         val mobileClient = remember { NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie() }) }
         androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize().testTag("playlist-detail")) {
             androidx.compose.animation.AnimatedVisibility(visible = true) {
-                MeloXLibraryPlaylistDetailScreen(playlist, mobileClient, onBack, this@SharedTransitionLayout, this)
+                MeloXLibraryPlaylistDetailScreen(playlist, mobileClient, onBack, this@SharedTransitionLayout, this,
+                    onProviderPlaylistChanged = onProviderPlaylistChanged)
             }
         }
         return
@@ -76,6 +86,7 @@ fun PlaylistDetailScreen(
     val currentSongId by remember { derivedStateOf { PlaybackCommands.currentSongId() } }
     val queue by PlaybackCommands.queue.collectAsState()
     val playingId = queue.songs.getOrNull(queue.index)?.id ?: currentSongId
+    val activeTrack by melox.player.AudioPlayer.currentTrack.collectAsState()
     val playbackState by melox.player.AudioPlayer.state.collectAsState()
     val scope = rememberCoroutineScope()
     var filter by remember(playlist.id) { mutableStateOf("") }
@@ -94,8 +105,8 @@ fun PlaylistDetailScreen(
         }
     } }
 
-    LaunchedEffect(Unit) {
-        if (NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())) {
+    LaunchedEffect(playlist.providerPlaylist?.id) {
+        if (playlist.providerPlaylist == null && NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())) {
             runCatching { melox.network.NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie() }).accountProfile().userId }
                 .onSuccess { accountUserId = it }
         }
@@ -112,7 +123,7 @@ fun PlaylistDetailScreen(
                 val capability = provider as? PlaylistCapability
                     ?: error("${source.displayName} 当前不提供歌单详情")
                 val providerDetail = withContext(Dispatchers.IO) {
-                    capability.playlistDetail(backing)
+                    capability.loadAllPlaylistTracks(backing)
                 }
                 MeloXLegacyUiBridge.playlistDetail(providerDetail)
             } else {
@@ -125,11 +136,50 @@ fun PlaylistDetailScreen(
 
     val shown = detail?.summary ?: playlist
     val songs = detail?.songs.orEmpty()
-    val filtered = songs.filter { filter.isBlank() || it.name.contains(filter, true) || it.artists.contains(filter, true) || it.album.contains(filter, true) }
+    val isLocalPlaylist = playlist.providerPlaylist?.id?.source == MusicSource.Local
+    val query = if (isLocalPlaylist) filter.trim() else filter
+    val filteredIndexes = remember(songs, query) {
+        songs.indices.filter { index -> songs[index].let {
+            query.isBlank() || it.name.contains(query, true) || it.artists.contains(query, true) || it.album.contains(query, true)
+        } }
+    }
+    val filtered = remember(songs, filteredIndexes) { filteredIndexes.map(songs::get) }
+    val localPlaylistResource = playlist.providerPlaylist?.id?.takeIf {
+        isLocalPlaylist && it == detail?.summary?.providerPlaylist?.id
+    }
+    val allOccurrences = remember(localPlaylistResource, songs) {
+        localPlaylistResource?.let { playlistTrackOccurrences(it, songs) }.orEmpty()
+    }
+    val visibleOccurrences = remember(allOccurrences, filteredIndexes) {
+        if (allOccurrences.isEmpty()) emptyList() else filteredIndexes.map(allOccurrences::get)
+    }
+    val frameTrack = queue.songs.getOrNull(queue.index)?.playlistTrackIdentity()
+    val activeLocalOccurrence = queue.activePlaylistOccurrence.takeIf { isLocalPlaylist && it?.track == frameTrack }
+    val currentPlaylistTrack = if (isLocalPlaylist) frameTrack else activeTrack?.id
+    // Android playlist playback uses the displayed rows, in their order.
+    // Keep the existing unfiltered behavior for all non-local providers.
+    val playbackRows = if (isLocalPlaylist) filtered else songs
+    fun playDisplayedRow(index: Int) {
+        val queueIndex = if (isLocalPlaylist) index else filteredIndexes.getOrNull(index) ?: return
+        val row = playbackRows.getOrNull(queueIndex) ?: return
+        if (isLocalPlaylist) PlaybackCommands.playLocalPlaylistQueue(playbackRows, visibleOccurrences, queueIndex)
+        else PlaybackCommands.playQueue(playbackRows, row.id, selectedQueueIndex = queueIndex)
+    }
     val totalDurationMs = songs.sumOf { it.durationMs }
 
     if (MeloXSettingsRuntime.desktopLayoutEnabled) {
         var menuAnchor by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+        val editableLocal = localPlaylistEditTarget(playlist.providerPlaylist,
+            detail?.summary?.providerPlaylist.takeIf { !loading && error == null })
+        val localEditor = rememberLocalPlaylistEditor(playlist.providerPlaylist)
+        var pendingRowRemoval by remember(playlist.providerPlaylist?.id) {
+            mutableStateOf<melox.ui.desktop.DesktopLocalPlaylistOccurrenceRemoval?>(null)
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+            melox.ui.desktop.LocalDesktopCollectionIndexedSong provides { _: SearchSong, index: Int ->
+                playDisplayedRow(index)
+            },
+        ) {
         melox.ui.desktop.MeloXDesktopCollectionDetail(
             kind = desktopString("ui.common.playlist"),
             title = shown.name,
@@ -141,15 +191,26 @@ fun PlaylistDetailScreen(
             description = shown.description,
             artworkUrl = shown.coverUrl,
             songs = filtered,
-            hasSongs = songs.isNotEmpty(),
+            hasSongs = playbackRows.isNotEmpty(),
             loading = loading,
             error = error,
             playingId = playingId,
             isPlaying = playbackState.isPlaying,
             onRetry = { refreshRevision++ },
             onBack = onBack,
-            onPlayAll = { songs.firstOrNull()?.let { PlaybackCommands.playQueue(songs, it.id) } },
-            onShuffle = { songs.shuffled().let { shuffled -> shuffled.firstOrNull()?.let { PlaybackCommands.playQueue(shuffled, it.id) } } },
+            onPlayAll = {
+                if (isLocalPlaylist) playDisplayedRow(0)
+                else playbackRows.firstOrNull()?.let { PlaybackCommands.playQueue(playbackRows, it.id) }
+            },
+            onShuffle = {
+                if (isLocalPlaylist) {
+                    val order = playbackRows.indices.shuffled()
+                    PlaybackCommands.playLocalPlaylistQueue(order.map(playbackRows::get), order.map(visibleOccurrences::getOrNull), 0)
+                } else {
+                    val rows = playbackRows.shuffled()
+                    rows.firstOrNull()?.let { PlaybackCommands.playQueue(rows, it.id) }
+                }
+            },
             isFavorite = subscribed == true,
             favoriteEnabled = !busy,
             onFavorite = if (playlist.providerPlaylist != null) null else {{
@@ -173,18 +234,53 @@ fun PlaylistDetailScreen(
             }},
             filter = filter,
             onFilterChange = { filter = it },
-            onSong = { PlaybackCommands.playQueue(songs, it.id) },
-            onMore = { actionSong = it },
+            onSong = { song ->
+                if (isLocalPlaylist) filtered.indices.singleOrNull { filtered[it] === song }?.let(::playDisplayedRow)
+                else PlaybackCommands.playQueue(songs, song.id)
+            },
+            onMore = { song ->
+                pendingRowRemoval = editableLocal?.let { target ->
+                    filtered.indices.singleOrNull { filtered[it] === song }?.let { index ->
+                        visibleOccurrences.getOrNull(index)?.let { occurrence ->
+                            melox.ui.desktop.DesktopLocalPlaylistOccurrenceRemoval(target, occurrence, song.name)
+                        }
+                    }
+                }
+                actionSong = song
+            },
             onMenuAnchor = { menuAnchor = it },
             status = operation,
             tag = "desktop-playlist-detail",
+            playlistLocation = DesktopPlaylistLocation(playlist.providerPlaylist?.id?.toString() ?: "netease:${playlist.id}",
+                songs, currentPlaylistTrack, clearFilter = { filter = "" },
+                activeOccurrence = activeLocalOccurrence, allOccurrences = allOccurrences, visibleOccurrences = visibleOccurrences,
+                localPlaylistIdentity = localPlaylistResource),
+            collectionActions = editableLocal?.let { target ->
+                { close -> LocalPlaylistEditMenu(localEditor, target, true, close) }
+            },
         )
+        }
+        LocalPlaylistEditDialog(localEditor, editableLocal,
+            onRenamed = { refreshRevision++; onProviderPlaylistChanged() },
+            onDeleted = { onProviderPlaylistChanged(); onBack() })
         actionSong?.let { song ->
-            MeloXSongActionsOverlay(song, songs, true, { actionSong = null },
+            val localPlaylist = editableLocal
+            val moves = if (!loading && error == null) desktopLocalPlaylistMoves(localPlaylist, songs, song, filter) else emptyList()
+            val handleLocalMove: (suspend (DesktopLocalPlaylistMove) -> Unit)? =
+                if (moves.isEmpty() || localPlaylist == null) null else { move ->
+                    val moved = LocalProvider().moveAdjacentPlaylistTrack(localPlaylist, move.itemKey, move.neighborKey, move.upward)
+                    check(moved) { DesktopLocalPlaylistMove.failure(java.util.Locale.getDefault()) }
+                }
+            androidx.compose.runtime.CompositionLocalProvider(melox.ui.desktop.LocalDesktopPlaylistRemoval provides pendingRowRemoval) {
+            melox.ui.desktop.MeloXDesktopSongMenu(song, { actionSong = null; pendingRowRemoval = null }, anchor = menuAnchor,
                 sourcePlaylist = if (playlist.providerPlaylist == null) melox.download.MeloXDownloadPlaylistRef(shown.id, shown.name, shown.coverUrl) else null,
                 sourceOwnedPlaylistId = shown.id.takeIf { playlist.providerPlaylist == null && accountUserId != null && shown.creatorUserId == accountUserId },
                 sourceProviderPlaylist = playlist.providerPlaylist,
-                onSourcePlaylistChanged = { refreshRevision++ }, desktopAnchor = menuAnchor)
+                onSourcePlaylistChanged = { refreshRevision++ },
+                localMoves = moves,
+                onLocalMove = handleLocalMove,
+            )
+            }
         }
         return
     }
@@ -224,7 +320,7 @@ fun PlaylistDetailScreen(
                     modifier = Modifier.fillMaxWidth().height(200.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    MeloXArtworkImage(
+                    MeloXBrowseArtworkImage(
                         url = shown.coverUrl,
                         fallbackColor = MeloXColors.Primary,
                         modifier = Modifier.fillMaxSize(),
@@ -365,12 +461,12 @@ fun PlaylistDetailScreen(
                         fontSize = 14.sp,
                     )
                 }
-                else -> itemsIndexed(filtered, key = { _, song -> song.providerTrack?.id?.toString() ?: song.id.toString() }) { index, song ->
+                else -> itemsIndexed(filtered, key = { index, song -> "${song.providerTrack?.id ?: song.id}:${filteredIndexes[index]}" }) { index, song ->
                     SongRow(
                         index = index + 1,
                         song = song,
                         isPlaying = playingId == song.id,
-                        onClick = { PlaybackCommands.playQueue(songs, song.id) },
+                        onClick = { PlaybackCommands.playQueue(songs, song.id, selectedQueueIndex = filteredIndexes[index]) },
                         onMore = { actionSong = song },
                     )
                 }
@@ -414,7 +510,7 @@ private fun SongRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (MeloXSettingsRuntime.playlistShowArtwork) {
-            MeloXArtworkImage(song.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(40.dp).clip(RoundedCornerShape(5.dp)))
+            MeloXBrowseArtworkImage(song.artworkUrl, MeloXColors.SurfaceVariant, Modifier.size(40.dp).clip(RoundedCornerShape(5.dp)))
             Spacer(Modifier.width(12.dp))
         } else Text(
             text = index.toString(),

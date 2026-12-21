@@ -44,6 +44,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,7 @@ import melox.account.NeteaseSessionStore
 import melox.library.NeteaseLibraryCache
 import melox.library.NeteaseLibraryClient
 import melox.library.NeteaseLibrarySnapshot
+import melox.library.reconcileLikedSongs
 import melox.library.NeteasePlaylistSummary
 import melox.model.SearchSong
 import melox.music.model.MusicAccountSummary
@@ -115,6 +117,17 @@ fun LibraryScreen(
     navState: MeloXNavState? = null,
     requestedPage: String? = null,
 ) {
+    val appearance by melox.settings.DesktopPageAppearancePreference.current.collectAsState()
+    if (appearance == melox.settings.DesktopPageAppearance.Sonify) {
+        SonifyLibrarySourceContent(navState, requestedPage)
+        return
+    }
+    UnifiedFavoritesLibraryHost { LibrarySourceContent(navState, requestedPage) }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun LibrarySourceContent(navState: MeloXNavState?, requestedPage: String?) {
     val requestedSource = MusicProviderSelectionStore.selectedSource()
     val openSourceLogin: () -> Unit = {
         melox.ui.navigation.MeloXLoginRequestBus.request(requestedSource)
@@ -153,6 +166,10 @@ fun LibraryScreen(
     var loading by remember(source, session.cookie, accountRevision) { mutableStateOf(source != MusicSource.Netease) }
     var errorMessage by remember(source, session.cookie, accountRevision) { mutableStateOf<String?>(null) }
     val playlistListState = rememberLazyListState()
+    val netEaseRevision by NeteaseSessionStore.revision.collectAsState()
+    val removeGateway = rememberLibraryPlaylistGateway(session.profile?.userId, netEaseRevision, session.cookie,
+        source == MusicSource.Netease && selectedPage == MeloXLibraryPage.Playlists && selectedPlaylist == null)
+    var removingPlaylist by remember(source, selectedPage, selectedPlaylist, removeGateway) { mutableStateOf<PlaylistRemovalConsent?>(null) }
 
     suspend fun refreshLibrary() {
         loading = true
@@ -170,17 +187,21 @@ fun LibraryScreen(
             }
             val requestedCookie = session.cookie
             val requestedRevision = NeteaseSessionStore.revision.value
+            val cachedSnapshot = cache.loadSnapshot(userId)
             runCatching {
                 withContext(Dispatchers.IO) {
-                    NeteaseLibraryClient(cookieProvider = { requestedCookie }).snapshot(userId)
+                    NeteaseLibraryClient(cookieProvider = {
+                        requestedCookie.takeIf { NeteaseSessionStore.revision.value == requestedRevision }.orEmpty()
+                    }).snapshot(userId)
                 }
             }
-                .onSuccess {
+                .onSuccess { fresh ->
                     if (requestedRevision != NeteaseSessionStore.revision.value || session.cookie != requestedCookie) {
                         throw kotlinx.coroutines.CancellationException("NetEase account changed during library refresh")
                     }
-                    snapshot = it
-                    cache.saveSnapshot(userId, it)
+                    val trusted = reconcileLikedSongs(fresh, cachedSnapshot)
+                    snapshot = trusted
+                    cache.saveRefreshedSnapshot(userId, trusted)
                 }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
@@ -477,13 +498,19 @@ fun LibraryScreen(
                                 },
                             )
 
-                            MeloXLibraryPage.Playlists -> MeloXLibraryPlaylistsPage(
-                                playlists = data.playlists,
-                                onPlaylistClick = { selectedPlaylist = it },
-                                listState = playlistListState,
-                                sharedTransitionScope = sharedScope,
-                                animatedVisibilityScope = playlistTransitionVisibilityScope,
-                            )
+                            MeloXLibraryPage.Playlists -> {
+                                val account = removeGateway.account()
+                                val catalog = remember(data.playlists, data.likedPlaylistId) { PlaylistRemovalCatalog(data.playlists, data.likedPlaylistId) }
+                                MeloXLibraryPlaylistsPage(
+                                    playlists = data.playlists,
+                                    onPlaylistClick = { selectedPlaylist = it },
+                                    removalFor = { candidate -> catalog.actionFor(account, candidate.id) },
+                                    onRemovePlaylist = { removingPlaylist = it },
+                                    listState = playlistListState,
+                                    sharedTransitionScope = sharedScope,
+                                    animatedVisibilityScope = playlistTransitionVisibilityScope,
+                                )
+                            }
 
                             MeloXLibraryPage.Podcasts -> Box(
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -547,14 +574,35 @@ fun LibraryScreen(
             }
         }
     }
+    removingPlaylist?.let { consent ->
+        NeteasePlaylistRemovalDialog(consent, removeGateway,
+            onDismiss = { removingPlaylist = null },
+            onRemoved = {
+                removingPlaylist = null
+                val updated = snapshot?.let { old -> old.copy(playlists = old.playlists.filterNot { it.id == consent.playlistId }) }
+                if (updated != null) snapshot = updated
+                scope.launch {
+                    if (removeGateway.account() == consent.account && updated != null) {
+                        try { cache.saveSnapshot(consent.account.userId, updated) }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* A failed local cache write must not repeat the removal. */ }
+                    }
+                    if (removeGateway.account() == consent.account) refreshLibrary()
+                }
+            })
+    }
 }
 
 internal fun NeteaseLibrarySnapshot.withSongLiked(song: SearchSong, liked: Boolean): NeteaseLibrarySnapshot =
     copy(
-        likedSongs = if (liked) {
-            listOf(song) + likedSongs.filterNot { it.id == song.id }
-        } else {
-            likedSongs.filterNot { it.id == song.id }
+        likedSongs = when {
+            !liked -> likedSongs.filterNot { it.id == song.id }
+            favoriteOrderedIds == null -> listOf(song) + likedSongs.filterNot { it.id == song.id }
+            likedSongs.none { it.id == song.id } -> likedSongs + song
+            else -> likedSongs.map { if (it.id == song.id) song else it }
+        },
+        favoriteOrderedIds = favoriteOrderedIds?.let { ids ->
+            if (liked) (ids + song.id).distinct() else ids.filterNot { it == song.id }
         },
     )
 
@@ -855,7 +903,7 @@ internal fun MeloXLibraryTrackRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        MeloXArtworkImage(
+        MeloXBrowseArtworkImage(
             url = song.artworkUrl,
             fallbackColor = MeloXColors.Surface,
             modifier = Modifier
@@ -895,9 +943,11 @@ internal fun MeloXLibraryTrackRow(
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun MeloXLibraryPlaylistsPage(
+internal fun MeloXLibraryPlaylistsPage(
     playlists: List<NeteasePlaylistSummary>,
     onPlaylistClick: (NeteasePlaylistSummary) -> Unit,
+    removalFor: (NeteasePlaylistSummary) -> PlaylistRemovalConsent? = { null },
+    onRemovePlaylist: (PlaylistRemovalConsent) -> Unit = {},
     listState: LazyListState,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -957,7 +1007,7 @@ private fun MeloXLibraryPlaylistsPage(
                     )
                 }
 
-                MeloXArtworkImage(
+                MeloXBrowseArtworkImage(
                     url = playlist.coverUrl,
                     fallbackColor = MeloXColors.Surface,
                     modifier = sharedArtworkModifier
@@ -980,11 +1030,16 @@ private fun MeloXLibraryPlaylistsPage(
                         color = MeloXColors.pageOnBackground().copy(alpha = 0.48f),
                     )
                 }
-                MeloXSymbolIcon(
-                    melox.ui.foundation.MeloXSymbol.ChevronRight,
-                    size = 15,
-                    color = MeloXColors.pageOnBackground().copy(alpha = 0.40f),
-                )
+                val consent = removalFor(playlist)
+                if (consent != null) {
+                    LibraryPlaylistRemovalButton(consent, "library-remove:${playlist.id}", onRemovePlaylist)
+                } else {
+                    MeloXSymbolIcon(
+                        melox.ui.foundation.MeloXSymbol.ChevronRight,
+                        size = 15,
+                        color = MeloXColors.pageOnBackground().copy(alpha = 0.40f),
+                    )
+                }
             }
             MeloXInsetDivider(leading = 84.dp)
         }
@@ -1017,4 +1072,47 @@ internal fun MeloXActionIcon(
         modifier = modifier,
         color = color.copy(alpha = if (enabled) color.alpha else color.alpha * 0.38f),
     )
+}
+
+
+@Composable
+private fun SonifyLibrarySourceContent(navState: MeloXNavState?, requestedPage: String?) {
+    val selectionRevision by MusicProviderSelectionStore.revision.collectAsState()
+    val source = remember(selectionRevision) { MusicProviderSelectionStore.selectedSource() }
+    val registry = remember { MeloXMusicProviders.create() }
+    val provider = remember(source) { registry.get(source) }
+    val sourceLabel = source.displayName
+    val generation = 0L
+    val accountEpoch = when (source) {
+        MusicSource.Netease -> NeteaseSessionStore.revision.collectAsState().value
+        MusicSource.Spotify -> melox.provider.spotify.SpotifySessionStore.revision.collectAsState().value
+        MusicSource.YouTubeMusic -> melox.provider.youtubemusic.YouTubeSessionStore.revision.collectAsState().value
+        MusicSource.Jellyfin -> melox.provider.jellyfin.JellyfinSessionStore.revision.collectAsState().value
+        else -> 0L
+    }
+    val favoritesRevision by melox.music.provider.MeloXUnifiedFavorites.revision.collectAsState()
+    val unified = remember(favoritesRevision) { runCatching { melox.music.provider.MeloXUnifiedFavorites.enabled() }.getOrDefault(false) }
+    val scopeIdentity = source
+    val available = MeloXContentLayout.libraryPages(source)
+    val openLogin: () -> Unit = {
+        source?.let { melox.ui.navigation.MeloXLoginRequestBus.request(it) }
+        if (source != null) navState?.navigateTo(melox.ui.navigation.Route.Login)
+    }
+    val playlist = source != MusicSource.Local && "Playlists" in available && provider is UserLibraryCapability
+    val albums = "Albums" in available && provider is melox.music.provider.LibraryCollectionCapability
+    val artists = "Artists" in available && provider is melox.music.provider.LibraryCollectionCapability
+    key(scopeIdentity) {
+        melox.ui.desktop.DesktopSonifyLibrary(source, sourceLabel, requestedPage, generation to accountEpoch, playlist, albums, artists, unified, openLogin) { page, back ->
+            when (page) {
+                melox.ui.desktop.SonifyLibraryPage.LocalSongs -> MeloXProviderLibraryScreen(MusicSource.Local, "Songs") {}
+                melox.ui.desktop.SonifyLibraryPage.LocalPlaylists -> MeloXProviderLibraryScreen(MusicSource.Local, "Playlists") {}
+                melox.ui.desktop.SonifyLibraryPage.UnifiedFavorites -> UnifiedFavoritesDetail(onBack = back)
+                melox.ui.desktop.SonifyLibraryPage.Downloads -> melox.ui.desktop.MeloXDesktopDownloads()
+                else -> page.shortcut?.let { shortcut ->
+                    if (source == MusicSource.Netease) melox.ui.desktop.MeloXDesktopLibrary(shortcut, openLogin)
+                    else LibrarySourceContent(navState, shortcut)
+                }
+            }
+        }
+    }
 }

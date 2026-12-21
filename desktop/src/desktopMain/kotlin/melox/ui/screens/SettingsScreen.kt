@@ -1,6 +1,7 @@
 package melox.ui.screens
 
 import melox.ui.desktop.desktopVerticalScroll
+import melox.ui.desktop.favoritesText
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -41,11 +42,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Surface
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.rememberDialogState
 import java.io.File
 import melox.account.NeteaseSessionStore
 import melox.audio.MusicQuality
@@ -57,6 +69,7 @@ import melox.platform.meloXCacheDir
 import melox.platform.meloXDataDir
 import melox.playback.MeloXMediaCache
 import melox.playback.PlaybackCommands
+import melox.settings.MeloXAppLanguage
 import melox.settings.MeloXPlayerBackgroundMode
 import melox.settings.MeloXPlayerShell
 import melox.settings.MeloXSettingsPreferences
@@ -88,6 +101,7 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     General("general", "⚙"),
     Appearance("appearance", "✦"),
     Content("content", "▦"),
+    DailyHistory("daily_history", "▦"),
     TabLayout("tabs", "▥"),
     Playback("playback", "♫"),
     Lyrics("lyrics", "❞"),
@@ -97,6 +111,7 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     Recognition("recognition", "⌁"),
     ListenTogether("listen_together", "◎"),
     Storage("storage", "▰"),
+    PlaylistMigration("playlist_migration", "⇥"),
     Features("features", "☷"),
     Messages("messages", "✉"),
     RemoteConfig("remote_config", "⌁"),
@@ -106,13 +121,13 @@ private enum class SettingsRoute(val resourceKey: String, val symbol: String) {
     Developer("developer", "⌘"),
     Experimental("experimental", "✦"),
     ;
-    val title: String get() = pinnedString("settings_route_$resourceKey")
-    val subtitle: String get() = pinnedString(if (this == Privacy) "settings_privacy_personalization" else "settings_sub_$resourceKey")
-    val keywords: String get() = pinnedString(if (this == Privacy) "settings_privacy_algorithm" else "settings_kw_$resourceKey")
+    val title: String get() = if (this == PlaylistMigration) "歌单迁移" else if (this == DailyHistory) melox.ui.desktop.desktopPlatformString("daily-history") else pinnedString("settings_route_$resourceKey")
+    val subtitle: String get() = if (this == PlaylistMigration) "预览并复制歌单到本地曲库" else if (this == DailyHistory) melox.ui.desktop.desktopPlatformString("daily-history-description") else pinnedString(if (this == Privacy) "settings_privacy_personalization" else "settings_sub_$resourceKey")
+    val keywords: String get() = if (this == PlaylistMigration) "歌单 迁移 导入 音源 playlist transfer" else if (this == DailyHistory) "$title history daily archive 日推" else pinnedString(if (this == Privacy) "settings_privacy_algorithm" else "settings_kw_$resourceKey")
 }
 
 private val SettingsSections = listOf(
-    "settings_section_app" to listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.Storage),
+    "settings_section_app" to listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory, SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.Storage, SettingsRoute.PlaylistMigration),
     "settings_section_more" to listOf(SettingsRoute.Features, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether,
         SettingsRoute.TabLayout, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics),
     "settings_section_about" to listOf(SettingsRoute.RemoteConfig, SettingsRoute.About, SettingsRoute.Legal, SettingsRoute.Developer, SettingsRoute.Experimental),
@@ -153,7 +168,9 @@ fun SettingsScreen(
         // its requester attached before that effect, just as in the legacy branch.
         CompositionLocalProvider(melox.ui.desktop.LocalDesktopSettingsPresentation provides true) {
         Box(Modifier.fillMaxSize().focusRequester(detailFocus).focusable()) {
-        DesktopSettingsLayout(
+        if (route == SettingsRoute.DailyHistory) {
+            melox.ui.desktop.MeloXDesktopDailyHistory { route = null }
+        } else DesktopSettingsLayout(
             selected = route ?: SettingsRoute.General,
             onSelected = { route = it },
             currentSource = currentSource,
@@ -230,7 +247,8 @@ fun SettingsScreen(
     }
     melox.ui.layout.MeloXAdaptiveDetail(route != null, onDismiss = { route = null }) { shown ->
     MeloXInterruptiblePage(shown, motion, onBack = { route = null }, modifier = Modifier.zIndex(1f)) {
-        detailRoute?.let { SettingsDetail(it, currentSource, onSourceSelected, onOpenMessages, onBack = { route = null }) }
+        detailRoute?.let { SettingsDetail(it, currentSource, onSourceSelected, onOpenMessages,
+            onOpenFavoritesSettings = { route = SettingsRoute.Content }, onBack = { route = null }) }
     }
     }
     }
@@ -245,13 +263,13 @@ private val DesktopSettingsRoutes = listOf(
 )
 
 private fun desktopSettingsGroup(route: SettingsRoute): List<SettingsRoute> = when (route) {
-    SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content ->
-        listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content)
+    SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory ->
+        listOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory)
     SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether ->
         listOf(SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether)
     SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics ->
         listOf(SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics)
-    SettingsRoute.Storage -> listOf(SettingsRoute.Storage)
+    SettingsRoute.Storage, SettingsRoute.PlaylistMigration -> listOf(SettingsRoute.Storage, SettingsRoute.PlaylistMigration)
     else -> listOf(SettingsRoute.RemoteConfig, SettingsRoute.About, SettingsRoute.Legal, SettingsRoute.Privacy, SettingsRoute.Developer, SettingsRoute.Experimental)
 }
 
@@ -272,6 +290,11 @@ private fun DesktopSettingsLayout(
     val colors = MaterialTheme.colorScheme
     var search by remember { mutableStateOf("") }
     var resetConfirmation by remember { mutableStateOf(false) }
+    val pageScroll = rememberScrollState()
+    var favoritesNavigation by remember { mutableIntStateOf(0) }
+    LaunchedEffect(favoritesNavigation) {
+        if (favoritesNavigation != 0) pageScroll.scrollTo(0)
+    }
     val normalized = search.trim().lowercase()
     val matchingRoutes = SettingsSections.flatMap { it.second }.filter {
         "${it.title} ${it.subtitle} ${it.keywords}".lowercase().contains(normalized)
@@ -302,10 +325,10 @@ private fun DesktopSettingsLayout(
                 ) {
                     DesktopSettingsRoutes.forEach { destination ->
                         val active = when (destination) {
-                            SettingsRoute.General -> selected in setOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content)
+                            SettingsRoute.General -> selected in setOf(SettingsRoute.General, SettingsRoute.Appearance, SettingsRoute.Content, SettingsRoute.DailyHistory)
                             SettingsRoute.Features -> selected in setOf(SettingsRoute.Features, SettingsRoute.TabLayout, SettingsRoute.Recognition, SettingsRoute.Messages, SettingsRoute.ListenTogether)
                             SettingsRoute.Playback -> selected in setOf(SettingsRoute.Playback, SettingsRoute.Lyrics, SettingsRoute.SystemPlayback, SettingsRoute.SkylineLyrics, SettingsRoute.FloatingLyrics)
-                            SettingsRoute.Storage -> selected == SettingsRoute.Storage
+                            SettingsRoute.Storage -> selected == SettingsRoute.Storage || selected == SettingsRoute.PlaylistMigration
                             SettingsRoute.Developer -> selected in setOf(SettingsRoute.Developer, SettingsRoute.Experimental, SettingsRoute.RemoteConfig, SettingsRoute.About, SettingsRoute.Legal, SettingsRoute.Privacy)
                             else -> selected == destination
                         }
@@ -330,7 +353,7 @@ private fun DesktopSettingsLayout(
                 Box(Modifier.fillMaxWidth().height(.65.dp).background(colors.outlineVariant.copy(alpha = .7f)))
                 Column(
                     Modifier.fillMaxWidth().weight(1f)
-                        .desktopVerticalScroll().padding(16.dp)
+                        .desktopVerticalScroll(pageScroll).padding(16.dp)
                         .then(if (selected == SettingsRoute.General) Modifier.testTag("settings-general") else Modifier),
                 ) {
                     melox.ui.input.BasicTextField(search, { search = it }, singleLine = true,
@@ -389,7 +412,10 @@ private fun DesktopSettingsLayout(
                             Spacer(Modifier.height(20.dp))
                     }
                     Column(Modifier.fillMaxWidth().testTag("settings-page:${selected.name}")) {
-                        SettingsRouteContent(selected, currentSource, onOpenMessages)
+                        SettingsRouteContent(selected, currentSource, onOpenMessages) {
+                            onSelected(SettingsRoute.Content)
+                            favoritesNavigation++
+                        }
                     }
                     if (selected == SettingsRoute.General) {
                         Spacer(Modifier.height(18.dp))
@@ -410,21 +436,66 @@ private fun DesktopSettingsLayout(
             }
         }
     }
-    if (resetConfirmation) melox.ui.desktop.DesktopMessageDialog("ui.desktop.settings.restore_defaults.confirmation",
-        melox.ui.desktop.desktopString("ui.desktop.settings.restore_defaults.message"), { resetConfirmation = false },
-        confirmKey = "ui.desktop.settings.restore_defaults", onConfirm = { MeloXSettingsPreferences.resetRecommendedPlayerSettings(); resetConfirmation = false })
+    if (resetConfirmation) RestorePlayerSettingsConfirmation(onDismiss = { resetConfirmation = false })
 }
 
 /** Both layouts use the same production actions and settings pages. */
 @Composable
 private fun SettingsAccountActions(session: NeteaseSessionStore) {
+    var resetConfirmation by remember { mutableStateOf(false) }
     SettingsDangerButton(pinnedString("settings_reset_player"), Modifier.testTag("settings-reset")) {
-        MeloXSettingsPreferences.reset()
-        melox.playback.MeloXPlaybackModePreferences.reset()
-        PlaybackCommands.changeQuality(MusicQuality.Standard)
+        resetConfirmation = true
     }
+    if (resetConfirmation) RestorePlayerSettingsConfirmation(onDismiss = { resetConfirmation = false })
     Spacer(Modifier.height(18.dp))
     if (session.isLoggedIn) SettingsDangerButton(pinnedString("settings_sign_out"), Modifier.testTag("settings-sign-out")) { session.clear() }
+}
+
+/** Invalidate locally remembered toggle reads after a confirmed preference restore. */
+internal var playerSettingsRestoreRevision by mutableIntStateOf(0)
+    private set
+
+/** Same scoped, user-confirmed action from the root, wide-layout footer and About. */
+@Composable
+internal fun RestorePlayerSettingsConfirmation(onDismiss: () -> Unit, onRestored: () -> Unit = {}) {
+    val title = melox.ui.desktop.desktopString("ui.desktop.settings.restore_player.title")
+    val owner = remember {
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+            ?: java.awt.Window.getWindows().singleOrNull { it.isShowing && it.isFocusableWindow }
+    }
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val displayHeight = owner?.graphicsConfiguration?.bounds?.height ?: 900
+    val dialogHeight = (260 * fontScale).coerceAtMost((displayHeight - 64).coerceAtLeast(220).toFloat()).dp
+    val confirm = {
+        MeloXSettingsPreferences.resetRecommendedPlayerSettings()
+        PlaybackCommands.changeQuality(MusicQuality.Standard)
+        playerSettingsRestoreRevision++
+        onRestored()
+        onDismiss()
+    }
+    DialogWindow(
+        onCloseRequest = onDismiss,
+        state = rememberDialogState(width = 400.dp, height = dialogHeight),
+        title = title,
+        resizable = false,
+        onPreviewKeyEvent = {
+            if (it.key == Key.Escape && it.type == KeyEventType.KeyUp) { onDismiss(); true } else false
+        },
+    ) {
+        LaunchedEffect(owner) { if (owner != null) window.setLocationRelativeTo(owner) }
+        Surface(Modifier.fillMaxSize().testTag("restore-player-dialog")) {
+            Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    Text(melox.ui.desktop.desktopString("ui.desktop.settings.restore_player.message"), fontSize = 13.sp)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    melox.ui.desktop.DesktopDialogButton("ui.common.cancel", tag = "restore-player-cancel", onClick = onDismiss)
+                    melox.ui.desktop.DesktopDialogButton("ui.desktop.settings.restore_defaults", tag = "restore-player-confirm", prominent = true, onClick = confirm)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -439,7 +510,7 @@ private fun SettingsAccountCard(session: NeteaseSessionStore, onOpenLogin: () ->
         detail = if (session.isLoggedIn && session.profile != null) pinnedString("provider_logged_in") else null,
         leading = {
             when {
-                session.profile != null -> MeloXArtworkImage(session.profile?.avatarUrl, accent, Modifier.size(30.dp).clip(CircleShape))
+                session.profile != null -> MeloXBrowseArtworkImage(session.profile?.avatarUrl, accent, Modifier.size(30.dp).clip(CircleShape))
                 session.isLoggedIn && session.isRefreshing -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = accent)
                 else -> MeloXSymbolIcon(MeloXSymbol.PersonFill, size = 30, iconSize = 24, weight = FontWeight.Medium, color = accent)
             }
@@ -463,24 +534,31 @@ private fun SettingsDetail(
     currentSource: MusicSource,
     onSourceSelected: (MusicSource) -> Unit,
     onOpenMessages: () -> Unit,
+    onOpenFavoritesSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
+    if (route == SettingsRoute.DailyHistory) {
+        melox.ui.desktop.MeloXDesktopDailyHistory(onBack)
+        return
+    }
     melox.ui.glass.MeloXPinnedListPage(route.title, onNavigateBack = onBack,
         bottomPadding = MeloXBottomContentClearanceDp,
         modifier = Modifier.testTag("settings-${route.name.lowercase()}")) {
         item(key = "settings-detail:${route.name}") {
           Column {
-            SettingsRouteContent(route, currentSource, onOpenMessages)
+            SettingsRouteContent(route, currentSource, onOpenMessages, onOpenFavoritesSettings)
           }
         }
     }
 }
 
 @Composable
-private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSource, onOpenMessages: () -> Unit) {
+private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSource, onOpenMessages: () -> Unit,
+    onOpenFavoritesSettings: () -> Unit) {
     when (route) {
+        SettingsRoute.DailyHistory -> Text(route.subtitle)
         SettingsRoute.General -> GeneralSettings()
-        SettingsRoute.Appearance -> AppearanceSettings()
+        SettingsRoute.Appearance -> AppearanceSettings(onOpenFavoritesSettings)
         SettingsRoute.Content -> ContentSettings()
         SettingsRoute.TabLayout -> TabLayoutSettings(currentSource)
         SettingsRoute.Playback -> PinnedPlaybackSettings()
@@ -491,6 +569,9 @@ private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSourc
         SettingsRoute.Recognition -> RecognitionSettings()
         SettingsRoute.ListenTogether -> ListenTogetherSettings()
         SettingsRoute.Storage -> PinnedStorageSettings()
+        SettingsRoute.PlaylistMigration -> {
+            PlaylistTransferHub { DesktopPlaylistImport() }
+        }
         SettingsRoute.Features -> FeatureSettings()
         SettingsRoute.Messages -> MessagesSettings(onOpenMessages)
         SettingsRoute.RemoteConfig -> RemoteConfigSettings()
@@ -505,11 +586,18 @@ private fun SettingsRouteContent(route: SettingsRoute, currentSource: MusicSourc
 @Composable
 private fun GeneralSettings() {
     SettingsGlassGroup {
-        SettingsExternalToggleRow(melox.ui.desktop.desktopPlatformString("layout_title"),
-            MeloXSettingsRuntime.desktopLayoutEnabled, "setting-general_desktop_layout",
-            subtitle = melox.ui.desktop.desktopPlatformString("layout_hint")) {
-            MeloXSettingsPreferences.setBoolean("general_desktop_layout", it)
+        val languages = listOf("system" to melox.ui.desktop.desktopPlatformString("language_system"),
+            "zh-CN" to "简体中文", "zh-TW" to "繁體中文", "en-US" to "English", "ja-JP" to "日本語", "tr" to "Türkçe")
+        Box(Modifier.testTag("application_language")) {
+            MeloXSettingsDropdown(melox.ui.desktop.desktopPlatformString("language_title"), MeloXAppLanguage.selectedTag,
+                languages, onSelected = MeloXAppLanguage::select, grouped = true)
         }
+        if (MeloXAppLanguage.locale.language == "tr") {
+            Text(melox.ui.desktop.desktopPlatformString("language_turkish_note"),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("application-language-turkish-partial"),
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        melox.ui.desktop.DesktopShellLayoutControl()
         SettingsExternalToggleRow(melox.ui.desktop.desktopPlatformString("tray_title"),
             MeloXSettingsRuntime.closeToTrayEnabled, "setting-windows_close_to_tray",
             subtitle = melox.ui.desktop.desktopPlatformString("tray_hint")) {
@@ -544,7 +632,7 @@ private fun GeneralSettings() {
         }
         SettingsChoice("settings_general_launch", "general_default_tab", MeloXSettingsRuntime.defaultTab,
             listOf("Home", "Explore", "Library", "Settings").map { it to pinnedString("settings_tabs_${it.lowercase()}") }) {
-            MeloXSettingsPreferences.setString("general_default_tab", it)
+            melox.settings.MeloXContentLayout.chooseStartupTab(it)
         }
         SettingsToggleRow("settings_general_remember_tab", "general_remember_tab", true)
         SettingsChoice("settings_general_swipe", "general_swipe_full_action", MeloXSettingsRuntime.swipeFullAction,
@@ -554,15 +642,33 @@ private fun GeneralSettings() {
         }
         SettingsToggleRow("settings_general_clipboard", "general_clipboard_links", true)
         SettingsToggleRow("settings_general_haptics", "general_haptic_feedback", true, enabled = false)
-        SettingsToggleRow("settings_general_system_font", "system_font", false)
+        if (melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled) {
+            melox.ui.desktop.DesktopFontScopeControl(pinnedString("settings_general_system_font"), MeloXSettingsRuntime.systemFontScope,
+                listOf(melox.settings.MeloXFontPolicy.SCOPE_OFF to pinnedString("settings_general_system_font_off"),
+                    melox.settings.MeloXFontPolicy.SCOPE_NON_LYRICS to pinnedString("settings_general_system_font_non_lyrics"),
+                    melox.settings.MeloXFontPolicy.SCOPE_ALL to pinnedString("settings_general_system_font_all")), "setting-system_font") {
+                MeloXSettingsPreferences.setString("system_font_scope", it)
+            }
+        } else {
+            SettingsChoice("settings_general_system_font", "setting-system_font", MeloXSettingsRuntime.systemFontScope,
+                listOf(melox.settings.MeloXFontPolicy.SCOPE_OFF to pinnedString("settings_general_system_font_off"),
+                    melox.settings.MeloXFontPolicy.SCOPE_NON_LYRICS to pinnedString("settings_general_system_font_non_lyrics"),
+                    melox.settings.MeloXFontPolicy.SCOPE_ALL to pinnedString("settings_general_system_font_all"))) {
+                MeloXSettingsPreferences.setString("system_font_scope", it)
+            }
+        }
         SettingsToggleRow("settings_general_tabbar", "general_disable_auto_tabbar_shrink", false)
     }
     SettingsPlatformNote(pinnedString("settings_general_haptics"))
 }
 
 @Composable
-private fun AppearanceSettings() {
+private fun AppearanceSettings(onOpenFavoritesSettings: () -> Unit) {
     val r = MeloXSettingsRuntime
+    if (melox.ui.desktop.LocalDesktopPageAppearanceChoiceAllowed.current) {
+        SettingsGlassGroup { melox.ui.desktop.DesktopPageAppearanceChoice("setting-page_appearance") }
+        Spacer(Modifier.height(10.dp))
+    }
     SettingsGlassGroup {
         SettingsChoice("settings_player_shell", "player_shell", r.playerShell,
             listOf(MeloXPlayerShell.AppleMusic to "Apple Music", MeloXPlayerShell.Classic to pinnedString("settings_player_shell_classic"))) {
@@ -573,12 +679,7 @@ private fun AppearanceSettings() {
     SettingsGlassGroup { SettingsToggleRow("settings_frosted_glass", "player_frosted_glass", false) }
     Spacer(Modifier.height(10.dp))
     SettingsGlassGroup {
-        SettingsChoice("settings_player_background", "player_background_mode", r.playerBackgroundMode,
-            listOf(MeloXPlayerBackgroundMode.FlowingLight to pinnedString("settings_bg_flowing_light"),
-                MeloXPlayerBackgroundMode.AppleLyrics to pinnedString("settings_bg_apple_lyrics"),
-                MeloXPlayerBackgroundMode.BlurredArtwork to pinnedString("settings_bg_blurred_artwork"))) {
-            MeloXSettingsPreferences.setString("player_background_mode", it.name)
-        }
+        PlayerBackgroundChoice()
         if (r.playerBackgroundMode == MeloXPlayerBackgroundMode.FlowingLight) {
             LyricsFloatSlider("settings_flowing_speed", "player_flowing_speed", r.flowingLightSpeed, .25f..2f, 6) { "%.2fx".format(it) }
             LyricsFloatSlider("settings_flowing_saturation", "player_flowing_saturation", r.flowingLightSaturation, 0f..2f, 19)
@@ -605,6 +706,11 @@ private fun AppearanceSettings() {
     SettingsGlassGroup { SettingsToggleRow("settings_immersive_playback", "immersive_playback", false) }
     Spacer(Modifier.height(10.dp))
     SettingsGlassGroup {
+        MeloXIosListRow(
+            modifier = Modifier.testTag("unified-favorites-open-content").semantics { role = Role.Button },
+            title = favoritesText("open_content"),
+            onClick = onOpenFavoritesSettings,
+        )
         // These two source labels are literal Chinese even in the default Android locale.
         SettingsExternalToggleRow("隐藏歌单搜索栏", r.playlistSearchBarHidden, "setting-library_playlist_search_hidden") {
             MeloXSettingsPreferences.setBoolean("library_playlist_search_hidden", it)
@@ -624,6 +730,7 @@ private fun ContentSettings() {
         SettingsToggleRow("settings_content_hq_playlists", "content_high_quality_playlist", true)
         SettingsToggleRow("settings_content_play_count", "content_playlist_play_count", true)
         CrossProviderFallbackSetting()
+        UnifiedFavoritesSettings()
     }
 }
 

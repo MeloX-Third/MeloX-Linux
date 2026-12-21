@@ -59,7 +59,10 @@ internal fun MeloXProviderLibraryScreen(source: MusicSource, requestedPage: Stri
 private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, onLogin: () -> Unit) {
     val provider = remember(source) { MeloXMusicProviders.create().require(source) }
     val pages = MeloXContentLayout.libraryPages(source)
-    var section by remember(source) { mutableStateOf(MeloXContentLayout.initialLibraryPage(source)) }
+    val dedicatedPage = melox.ui.desktop.LocalSonifyDedicatedLibraryPage.current
+    var section by remember(source, dedicatedPage) {
+        mutableStateOf(requestedPage?.takeIf { dedicatedPage && it in pages } ?: (MeloXContentLayout.initialLibraryPage(source)))
+    }
     LaunchedEffect(source, requestedPage) { requestedPage?.takeIf { it in pages }?.let { section = it } }
     LaunchedEffect(source, section) { MeloXContentLayout.rememberLibraryPage(source, section) }
     var entries by remember(source, section) { mutableStateOf<List<ProviderLibraryEntry>>(emptyList()) }
@@ -119,31 +122,42 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
     var createName by remember(source) { mutableStateOf("") }
     var createBusy by remember(source) { mutableStateOf(false) }
     var createError by remember(source) { mutableStateOf<String?>(null) }
+    val localPlaylist = source == MusicSource.Local
+    val openCreate = {
+        if (localPlaylist) createName = ""
+        createError = null
+        creating = true
+    }
+    fun createLabel(key: String, fallback: String) =
+        if (localPlaylist) melox.ui.desktop.desktopString(key) else fallback
     val writer = provider as? PlaylistSyncCapability
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .testTag(if (desktop) "desktop-provider-library:${source.name}" else "mobile-provider-library:${source.name}")
         .semantics { stateDescription = "$section;count=${if (section == "Songs") tracks.size else entries.size};more=$more" }) {
         val scroll = key(source, section) { rememberLazyListState() }
+        val localSongs = source == MusicSource.Local && section == "Songs"
         Column(Modifier.fillMaxSize()) {
         if (!desktop) {
             MeloXIosTopBar("音乐库", actions = {
+                if (localSongs) MeloXLocalDirectoryImportAction { reload++ }
                 if (section == "Playlists" && writer != null && loggedIn) TextButton(
-                    { createError = null; creating = true }, Modifier.testTag("provider-library-create")) { Text("新建歌单") }
+                    openCreate, Modifier.testTag("provider-library-create")) { Text(createLabel("ui.playlists.create.title", "新建歌单")) }
             })
-            MeloXProviderLibraryPicker(section, { section = it }, pages.map { value ->
+            if (!dedicatedPage) MeloXProviderLibraryPicker(section, { section = it }, pages.map { value ->
                 value to when (value) { "Albums" -> "专辑"; "Artists" -> "歌手"; "Songs" -> "歌曲"; else -> "歌单" }
             }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().then(if (desktop) Modifier.desktopPromotedDragScroll(scroll) else Modifier), state = scroll,
             contentPadding = PaddingValues(horizontal = if (desktop) 34.dp else 0.dp, vertical = if (desktop) 28.dp else 0.dp),
-            verticalArrangement = Arrangement.spacedBy(if (desktop && section != "Songs") 18.dp else if (desktop) 2.dp else 0.dp)) {
+            verticalArrangement = Arrangement.spacedBy(if (desktop && !dedicatedPage && section != "Songs") 18.dp else if (desktop) 2.dp else 0.dp)) {
             if (desktop) item("title") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(title, fontWeight = FontWeight.Bold, fontSize = if (desktop) 32.sp else 28.sp)
                         Text(source.displayName, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
-                    if (section == "Playlists" && writer != null && loggedIn) TextButton({ createError = null; creating = true }, Modifier.testTag("provider-library-create")) { Text("新建歌单") }
+                    if (localSongs) MeloXLocalDirectoryImportAction { reload++ }
+                    if (section == "Playlists" && writer != null && loggedIn) TextButton(openCreate, Modifier.testTag("provider-library-create")) { Text(createLabel("ui.playlists.create.title", "新建歌单")) }
                 }
             }
             if (loading && entries.isEmpty() && tracks.isEmpty()) item { CircularProgressIndicator(Modifier.size(22.dp)) }
@@ -158,7 +172,7 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
             if (!loading && loggedIn && entries.isEmpty() && tracks.isEmpty() && error == null) item("empty") {
                 Text("${source.displayName} 暂无$title", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("provider-library-empty"))
             }
-            if (desktop && entries.isNotEmpty()) item("grid") {
+            if (desktop && !dedicatedPage && entries.isNotEmpty()) item("grid") {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = ((maxWidth.value + 20) / 165).toInt().coerceAtLeast(1)
                     val width = ((maxWidth.value - (columns - 1) * 20) / columns).coerceAtMost(205f).dp
@@ -172,7 +186,7 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
             } else items(entries, key = { it.key }) { entry ->
                 Row(Modifier.fillMaxWidth().height(66.dp).clickable { detail = entry }
                     .testTag("provider-library-card:${source.name}:${entry.key}").padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MeloXArtworkImage(entry.artwork, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(44.dp).clip(
+                    MeloXBrowseArtworkImage(entry.artwork, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(44.dp).clip(
                         if (section == "Artists") androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(6.dp)))
                     Column(Modifier.padding(start = 14.dp)) { Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(entry.subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
@@ -202,7 +216,8 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
         }
         MeloXDetailOverlay(detail, { detail = null }) { entry ->
             key(source, entry.key, section) {
-                if (entry.playlist != null) PlaylistDetailScreen(MeloXLegacyUiBridge.playlist(entry.playlist), onBack = { detail = null })
+                if (entry.playlist != null) PlaylistDetailScreen(MeloXLegacyUiBridge.playlist(entry.playlist),
+                    onBack = { detail = null }, onProviderPlaylistChanged = { reload++ })
                 else ProviderCollectionDetail(entry.title, entry.subtitle, entry.artwork, load = {
                     withContext(Dispatchers.IO) {
                         if (entry.album != null) (provider as AlbumCapability).albumDetail(entry.album, pageSize = 100).tracks
@@ -215,8 +230,9 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
     menuSong?.let { melox.ui.desktop.MeloXDesktopSongMenu(it, { menuSong = null }, menuAnchor) }
     if (creating && writer != null) AlertDialog(onDismissRequest = { if (!createBusy) creating = false },
         shape = RoundedCornerShape(if (desktop) 10.dp else 28.dp),
-        title = { Text("新建歌单") }, text = { Column {
-            OutlinedTextField(createName, { createName = it }, label = { Text("名称") }, modifier = Modifier.testTag("provider-playlist-name"))
+        title = { Text(createLabel("ui.playlists.create.title", "新建歌单")) }, text = { Column {
+            OutlinedTextField(createName, { createName = it }, label = { Text(createLabel("ui.playlists.create.name", "名称")) }, enabled = !createBusy,
+                modifier = Modifier.testTag("provider-playlist-name"))
             createError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
         confirmButton = { TextButton({
@@ -228,6 +244,6 @@ private fun ProviderLibraryContent(source: MusicSource, requestedPage: String?, 
                 catch (failure: Exception) { createError = failure.message ?: "歌单创建失败" }
                 finally { createBusy = false }
             }
-        }, enabled = !createBusy && createName.isNotBlank(), modifier = Modifier.testTag("provider-playlist-create-confirm")) { Text("创建") } },
-        dismissButton = { TextButton({ creating = false }, enabled = !createBusy) { Text("取消") } })
+        }, enabled = !createBusy && createName.isNotBlank(), modifier = Modifier.testTag("provider-playlist-create-confirm")) { Text(createLabel("ui.playlists.create.action", "创建")) } },
+        dismissButton = { TextButton({ creating = false }, enabled = !createBusy) { Text(createLabel("ui.common.cancel", "取消")) } })
 }

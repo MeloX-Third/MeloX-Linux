@@ -51,10 +51,13 @@ class NeteaseSessionStore(
             val account = withContext(Dispatchers.IO) { accountLoader(normalized) }
             if (mutableRevision.value != requestedRevision) throw CancellationException("Account changed during login")
             if (persist) {
+                melox.recommendation.LocalRecommendationStore.clearPersonalization()
+                melox.recommendation.LocalRecommendationEngine.stop()
                 preferences.putString(KEY_COOKIE, normalized)
                 cookie = normalized
                 profile = account
                 mutableRevision.value++
+                rememberVerifiedLibraryUser(account.userId, normalized, mutableRevision.value)
             }
             account
         }.onFailure { error ->
@@ -80,7 +83,10 @@ class NeteaseSessionStore(
         try { runCatching {
             withContext(Dispatchers.IO) { accountLoader(requestedCookie) }
         }.onSuccess { account ->
-            if (mutableRevision.value == requestedRevision && cookie == requestedCookie) profile = account
+            if (mutableRevision.value == requestedRevision && cookie == requestedCookie) {
+                profile = account
+                rememberVerifiedLibraryUser(account.userId, requestedCookie, requestedRevision)
+            }
         }.onFailure { error ->
             if (error is CancellationException) throw error
             if (mutableRevision.value == requestedRevision && cookie == requestedCookie) errorMessage = error.message ?: "账号信息读取失败"
@@ -97,6 +103,9 @@ class NeteaseSessionStore(
     }
 
     fun clear() {
+        forgetVerifiedLibraryUser()
+        melox.recommendation.LocalRecommendationStore.clearPersonalization()
+        melox.recommendation.LocalRecommendationEngine.stop()
         preferences.remove(KEY_COOKIE)
         cookie = ""
         profile = null
@@ -108,6 +117,36 @@ class NeteaseSessionStore(
     companion object {
         private val mutableRevision = MutableStateFlow(0L)
         val revision = mutableRevision.asStateFlow()
+        private class VerifiedLibraryUser(val userId: Long, val cookie: String, val revision: Long)
+        @Volatile private var verifiedLibraryUser: VerifiedLibraryUser? = null
+        private val mutableLibraryIdentityRevision = MutableStateFlow(0L)
+        val libraryIdentityRevision = mutableLibraryIdentityRevision.asStateFlow()
+
+        @Synchronized private fun forgetVerifiedLibraryUser() {
+            if (verifiedLibraryUser != null) {
+                verifiedLibraryUser = null
+                mutableLibraryIdentityRevision.value++
+            }
+        }
+
+        @Synchronized private fun rememberVerifiedLibraryUser(userId: Long, cookie: String, revision: Long) {
+            if (userId > 0 && revision == mutableRevision.value && cookie == readCookie() && containsMusicU(cookie)) {
+                val prior = verifiedLibraryUser
+                if (prior == null || prior.userId != userId || prior.revision != revision || prior.cookie != cookie) {
+                    verifiedLibraryUser = VerifiedLibraryUser(userId, cookie, revision)
+                    mutableLibraryIdentityRevision.value++
+                }
+            }
+        }
+
+        /** A locally restored credential alone does not establish the owner of an offline library. */
+        fun knownLibraryUserId(cookie: String, revision: Long): Long? {
+            val verified = verifiedLibraryUser ?: return null
+            return verified.userId.takeIf {
+                revision == mutableRevision.value && verified.revision == revision &&
+                    verified.cookie == cookie && cookie == readCookie()
+            }
+        }
         private const val PREFERENCES_NAME = "netease_session"
         private const val KEY_COOKIE = "cookie_header"
 

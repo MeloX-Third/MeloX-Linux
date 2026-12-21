@@ -36,7 +36,10 @@ import melox.settings.MeloXSettingsPreferences
 import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXPlaybackArtworkImage
+import melox.ui.screens.MeloXSystemAudioOutputGlyph
+import melox.ui.screens.meloXSystemAudioOutputLabel
+import melox.ui.screens.nativeCoverId
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import melox.ui.navigation.meloXPlayerPullDown
 
@@ -44,7 +47,10 @@ private enum class DesktopPlayerPage { Artwork, Lyrics, Queue }
 
 /** Source geometry over the existing player, artwork loader, timed lyrics and live queue. */
 @Composable
-internal fun MeloXDesktopNowPlaying(track: MusicTrack, onDismiss: () -> Unit, onActions: () -> Unit, actionsVisible: Boolean = false) {
+internal fun MeloXDesktopNowPlaying(
+    track: MusicTrack, onDismiss: () -> Unit, onActions: () -> Unit, actionsVisible: Boolean = false,
+    onShowOutput: () -> Unit,
+) {
     val state by AudioPlayer.state.collectAsState()
     val volume by AudioPlayer.volumeLevel.collectAsState()
     val rememberPage = MeloXSettingsPreferences.boolean("playback_remember_page", true)
@@ -75,7 +81,7 @@ internal fun MeloXDesktopNowPlaying(track: MusicTrack, onDismiss: () -> Unit, on
                 tween(if (MeloXSettingsRuntime.reduceMotion) 0 else 480), label = "desktop-artwork-playing")
             val shape = remember { ContinuousRoundedRectangle(11.dp) }
             Box(Modifier.fillMaxWidth().padding(top = geometry.artworkTop.dp), contentAlignment = Alignment.Center) {
-                MeloXArtworkImage(track.artworkUrl, Color.DarkGray, Modifier.size(geometry.artworkSize.dp)
+                MeloXPlaybackArtworkImage(track.nativeCoverId(), track.artworkUrl, Color.DarkGray, Modifier.size(geometry.artworkSize.dp)
                     .graphicsLayer { scaleX = artworkScale; scaleY = artworkScale }
                     .shadow(if (state.isPlaying) 26.dp else 14.dp, shape,
                         ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .34f else .18f),
@@ -121,8 +127,16 @@ internal fun MeloXDesktopNowPlaying(track: MusicTrack, onDismiss: () -> Unit, on
             Row(Modifier.height(36.dp).clip(CircleShape).background(Color.White.copy(alpha = .08f))
                 .border(.75.dp, Color.White.copy(alpha = .18f), CircleShape).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                DesktopPlayerVolume(volume)
+                if (melox.settings.MeloXSettingsRuntime.showVolumeSlider) DesktopPlayerVolume(volume)
                 DesktopVolumeMute(volume)
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).testTag("player-output")
+                        .semantics { contentDescription = meloXSystemAudioOutputLabel() }
+                        .clickable(role = Role.Button, onClick = onShowOutput),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MeloXSystemAudioOutputGlyph(Modifier.size(17.dp))
+                }
             }
         }
         Box(Modifier.align(Alignment.BottomEnd).size(92.dp, 56.dp).testTag("desktop-player-page-switcher"), contentAlignment = Alignment.Center) {

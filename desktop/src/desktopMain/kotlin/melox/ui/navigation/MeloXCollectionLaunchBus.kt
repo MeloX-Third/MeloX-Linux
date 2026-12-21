@@ -7,9 +7,14 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface MeloXCollectionTarget {
     data class Artist(val id: Long) : MeloXCollectionTarget
     data class Album(val id: Long, val name: String = "") : MeloXCollectionTarget
-    data class Song(val id: Long) : MeloXCollectionTarget
+    data class Song(val id: Long, val initialSong: melox.model.SearchSong? = null) : MeloXCollectionTarget
     data class Playlist(val id: Long, val name: String = "") : MeloXCollectionTarget
 }
+
+internal data class IndexedLocalGroup(
+    val trackId: melox.music.model.MusicResourceId?,
+    val kind: melox.ui.desktop.SonifyLocalGroupKind,
+) : MeloXCollectionTarget
 
 object MeloXCollectionLaunchBus {
     private val pending = MutableStateFlow<MeloXCollectionTarget?>(null)

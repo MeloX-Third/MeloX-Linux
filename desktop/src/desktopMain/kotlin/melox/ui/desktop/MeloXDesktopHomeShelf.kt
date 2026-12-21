@@ -48,7 +48,7 @@ import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.navigation.MeloXPointerMode
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.floor
@@ -134,7 +134,7 @@ internal fun DesktopHomeMediaCard(title: String, subtitle: String, artwork: Stri
     val scale by animateFloatAsState(if (hovered) 1.018f else 1f, tween(duration), label = "home-media-hover")
     Column(Modifier.width(width).hoverable(interaction), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(width)) {
-            MeloXArtworkImage(artwork, MaterialTheme.colorScheme.surfaceVariant, Modifier.fillMaxSize()
+            MeloXBrowseArtworkImage(artwork, MaterialTheme.colorScheme.surfaceVariant, Modifier.fillMaxSize()
                 .graphicsLayer { scaleX = scale; scaleY = scale }.clip(if (isCircular) CircleShape else ContinuousRoundedRectangle(9.dp))
                 .testTag(tag).clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onOpen))
             if (MeloXSettingsRuntime.showPlaylistPlayCount && playCount > 0) Box(Modifier.align(Alignment.TopEnd).padding(8.dp)

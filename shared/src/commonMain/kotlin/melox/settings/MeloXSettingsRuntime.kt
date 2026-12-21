@@ -12,7 +12,7 @@ enum class MeloXSwipeFullAction { PlayNext, AddToQueue }
 enum class MeloXLyricAnnotationDisplayMode { FocusedLine, AllLines }
 enum class MeloXLyricsStyle { AppleMusic, Eva, TextPV }
 enum class MeloXLyricsRenderingQuality { Low, Balanced, High }
-enum class MeloXPlayerBackgroundMode { FlowingLight, AppleLyrics, BlurredArtwork, MeiMesh }
+enum class MeloXPlayerBackgroundMode { FlowingLight, AppleLyrics, BlurredArtwork, MeiMesh, CustomImage }
 enum class MeloXPlayerShell { AppleMusic, Classic }
 enum class MeloXTextPVStyle {
     BlueBold, KineticSplit, BluePlane, CyberGrunge, Geometric, RainCity,
@@ -92,6 +92,7 @@ object MeloXSettingsRuntime {
     var flowingLightSaturation by mutableStateOf(1f)
     var flowingLightBrightness by mutableStateOf(1f)
         internal set
+    var customBackgroundPath by mutableStateOf("")
     var playerBackgroundMode by mutableStateOf(MeloXPlayerBackgroundMode.FlowingLight)
         internal set
     var playerShell by mutableStateOf(MeloXPlayerShell.AppleMusic)
@@ -123,6 +124,7 @@ object MeloXSettingsRuntime {
     var showLyricRomanization by mutableStateOf(true)
         internal set
     var lyricWordByWordEnabled by mutableStateOf(true)
+    var qqBracketBackingVocals by mutableStateOf(false)
         internal set
     var lyricPseudoTimingEnabled by mutableStateOf(false)
         internal set
@@ -308,6 +310,7 @@ object MeloXSettingsRuntime {
         internal set
     var homeTabEnabled by mutableStateOf(true)
         internal set
+    internal var homeTabExplicitlyEnabled by mutableStateOf(false)
     var homeQuickActionsEnabled by mutableStateOf(true)
         internal set
     var homePlaylistsEnabled by mutableStateOf(true)
@@ -358,7 +361,11 @@ object MeloXSettingsRuntime {
         internal set
     var showPlayerQualityTip by mutableStateOf(true)
         internal set
+    var showVolumeSlider by mutableStateOf(true)
+        internal set
     var systemFontEnabled by mutableStateOf(false)
+        internal set
+    var systemFontScope by mutableStateOf(MeloXFontPolicy.SCOPE_OFF)
         internal set
     var smartQueueEnabled by mutableStateOf(false)
         internal set
@@ -372,13 +379,16 @@ object MeloXSettingsRuntime {
 
     /** Reads only state required to draw the first root frame. The remaining settings load after setContent. */
     fun initializeCritical() {
-        desktopLayoutEnabled = prefs().getBoolean("general_desktop_layout", false)
+        MeloXAppLanguage.initialize()
+        customBackgroundPath = prefs().getString("player_custom_background_path", "").orEmpty()
+        DesktopShellLayoutPreference.reload(legacyDefaultWide = false)
         closeToTrayEnabled = prefs().getBoolean("windows_close_to_tray", true)
         immersiveCaptionEnabled = prefs().getBoolean("windows_immersive_caption", false)
         themeMode = runCatching {
             MeloXThemeMode.valueOf((prefs().getString("theme_mode", MeloXThemeMode.System.name) ?: MeloXThemeMode.System.name))
         }.getOrDefault(MeloXThemeMode.System)
         homeTabEnabled = prefs().getBoolean("tab_home", true)
+        homeTabExplicitlyEnabled = prefs().getBoolean("tab_home", false)
         exploreTabEnabled = prefs().getBoolean("tab_explore", true)
         libraryTabEnabled = prefs().getBoolean("tab_library", true)
         podcastsTabPlacement = prefs().getBoolean("placement_podcasts_tab", false)
@@ -395,12 +405,14 @@ object MeloXSettingsRuntime {
         playlistSearchBarHidden = prefs().getBoolean("library_playlist_search_hidden", prefs().getBoolean("playlist_search_bar_hidden", false))
         defaultLibraryPage = (prefs().getString("library_default_page", "Songs") ?: "Songs")
         clipboardLinksEnabled = prefs().getBoolean("general_clipboard_links", true)
-        systemFontEnabled = prefs().getBoolean("system_font", false)
+        systemFontScope = MeloXFontPolicy.resolve(prefs().getString("system_font_scope", null), prefs().getBoolean("system_font", false))
+        systemFontEnabled = MeloXFontPolicy.usesSystemUiFont(systemFontScope)
     }
 
     fun initialize(force: Boolean = false) {
         if (initialized && !force) return
         initialized = true
+        MeloXAppLanguage.initialize()
         performanceOverlayEnabled = prefs().getBoolean("developer_performance_overlay", false)
         themeMode = runCatching {
             MeloXThemeMode.valueOf((prefs().getString("theme_mode", MeloXThemeMode.System.name) ?: MeloXThemeMode.System.name))
@@ -422,6 +434,7 @@ object MeloXSettingsRuntime {
         flowingLightSpeed = prefs().getFloat("player_flowing_speed", 1f).coerceIn(.25f, 2f)
         flowingLightSaturation = prefs().getFloat("player_flowing_saturation", 1f).coerceIn(0f, 2f)
         flowingLightBrightness = prefs().getFloat("player_flowing_brightness", 1f).coerceIn(.4f, 1.6f)
+        customBackgroundPath = prefs().getString("player_custom_background_path", "").orEmpty()
         playerBackgroundMode = (prefs().getString("player_background_mode", "") ?: "")
             .takeIf { it.isNotBlank() }
             ?.let { value -> runCatching { MeloXPlayerBackgroundMode.valueOf(value) }.getOrNull() }
@@ -430,7 +443,7 @@ object MeloXSettingsRuntime {
             } else {
                 MeloXPlayerBackgroundMode.BlurredArtwork
             }
-        flowingBackdropEnabled = playerBackgroundMode != MeloXPlayerBackgroundMode.BlurredArtwork
+        flowingBackdropEnabled = playerBackgroundMode.let { it != MeloXPlayerBackgroundMode.BlurredArtwork && it != MeloXPlayerBackgroundMode.CustomImage }
         playerShell = runCatching {
             MeloXPlayerShell.valueOf((prefs().getString("player_shell", MeloXPlayerShell.AppleMusic.name) ?: MeloXPlayerShell.AppleMusic.name))
         }.getOrDefault(MeloXPlayerShell.AppleMusic)
@@ -452,11 +465,13 @@ object MeloXSettingsRuntime {
         }.getOrDefault(MeloXScreenAwakeMode.Disabled)
         immersivePlaybackEnabled = prefs().getBoolean("immersive_playback", false)
         showPlayerQualityTip = prefs().getBoolean("player_show_quality_tip", true)
-        systemFontEnabled = prefs().getBoolean("system_font", false)
+        showVolumeSlider = prefs().getBoolean("playback_show_volume_slider", true)
+        systemFontScope = MeloXFontPolicy.resolve(prefs().getString("system_font_scope", null), prefs().getBoolean("system_font", false))
+        systemFontEnabled = MeloXFontPolicy.usesSystemUiFont(systemFontScope)
         smartQueueEnabled = MeloXPlaybackModePreferences.smartQueue()
         transitionUiEnabled = prefs().getBoolean("transition_ui_enabled", false)
         showLyricTranslation = prefs().getBoolean("lyrics_translation", true)
-        desktopLayoutEnabled = prefs().getBoolean("general_desktop_layout", false)
+        DesktopShellLayoutPreference.reload(legacyDefaultWide = false)
         closeToTrayEnabled = prefs().getBoolean("windows_close_to_tray", true)
         immersiveCaptionEnabled = prefs().getBoolean("windows_immersive_caption", false)
         splitScreenEnabled = prefs().getBoolean("general_split_screen", true)
@@ -468,6 +483,7 @@ object MeloXSettingsRuntime {
         lyricStrongBindingEnabled = prefs().getBoolean("experimental_lyric_strong_binding", false)
         showLyricRomanization = prefs().getBoolean("lyrics_romanization", false)
         lyricWordByWordEnabled = prefs().getBoolean("lyrics_word_by_word", true)
+        qqBracketBackingVocals = prefs().getBoolean("lyrics_qq_bracket_backing", false)
         lyricPseudoTimingEnabled = prefs().getBoolean("lyrics_pseudo_timing", false)
         lyricTapSeekEnabled = prefs().getBoolean("lyrics_tap_seek", true)
         lyricLongPressShareEnabled = prefs().getBoolean("lyrics_long_press_share", true)
@@ -588,6 +604,7 @@ object MeloXSettingsRuntime {
         floatingFontSizeSp = prefs().getInt("floating_lyrics_font_size", 18).coerceIn(14, 28)
         floatingHighContrast = prefs().getBoolean("floating_lyrics_high_contrast", true)
         homeTabEnabled = prefs().getBoolean("tab_home", true)
+        homeTabExplicitlyEnabled = prefs().getBoolean("tab_home", false)
         homeQuickActionsEnabled = prefs().getBoolean("home_quick_actions", true)
         homePlaylistsEnabled = prefs().getBoolean("home_playlists", true)
         homeNewSongsEnabled = prefs().getBoolean("home_new_songs", true)

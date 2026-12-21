@@ -43,25 +43,34 @@ private object PinnedSettingsStrings {
             .reader(Charsets.UTF_8).use(::load)
         checkNotNull(PinnedSettingsStrings::class.java.classLoader.getResourceAsStream("parity/pinned-v065-split-layout.properties"))
             .reader(Charsets.UTF_8).use(::load)
+        loadOverlay("android-settings-port.properties")
+    }
+    private fun Properties.loadOverlay(file: String) {
+        PinnedSettingsStrings::class.java.classLoader.getResourceAsStream("desktop-overlay/$file")
+            ?.reader(Charsets.UTF_8)?.use(::load)
     }
     private val localized = java.util.concurrent.ConcurrentHashMap<String, Properties>()
     fun forLocale(locale: Locale): Properties {
         val suffix = when (locale.language) {
             "zh" -> if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) "zh-rTW" else "zh-rCN"
             "ja" -> "ja"
+            "tr" -> "tr"
             else -> return values
         }
         return localized.getOrPut(suffix) {
             Properties(values).apply {
-                checkNotNull(PinnedSettingsStrings::class.java.classLoader.getResourceAsStream("parity/pinned-settings-pages-$suffix.properties"))
+                // The current Android tr export is intentionally not part of older pinned audits.
+                val resource = if (suffix == "tr") "desktop-overlay/android-current-tr.properties" else "parity/pinned-settings-pages-$suffix.properties"
+                checkNotNull(PinnedSettingsStrings::class.java.classLoader.getResourceAsStream(resource))
                     .reader(Charsets.UTF_8).use(::load)
+                loadOverlay("android-settings-port-$suffix.properties")
             }
         }
     }
 }
 
 internal fun pinnedString(key: String, vararg args: Any): String {
-    val locale = Locale.getDefault()
+    val locale = melox.settings.MeloXAppLanguage.locale
     val value = checkNotNull(PinnedSettingsStrings.forLocale(locale).getProperty(key)) { "Missing pinned Android string: $key" }
     return if (args.isEmpty()) value else String.format(locale, value, *args)
 }
@@ -148,6 +157,28 @@ private fun LegalLink(text: String, tint: Color, tag: String, onClick: () -> Uni
 
 @Composable
 internal fun MeloXFirstLaunchLegalConsent(onAgree: () -> Unit, onDecline: () -> Unit, onOpenProject: () -> Unit) {
+    var viewingCredits by remember { mutableStateOf(false) }
+    if (viewingCredits) {
+        Dialog(onDismissRequest = { viewingCredits = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize().testTag("onboarding-credit-browser"),
+                color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(melox.ui.desktop.desktopString("ui.legal.projects_licenses.title"),
+                            Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        androidx.compose.material3.TextButton(onClick = { viewingCredits = false },
+                            modifier = Modifier.testTag("onboarding-licenses-close")) {
+                            Text(melox.ui.desktop.desktopString("ui.common.close"))
+                        }
+                    }
+                    melox.ui.desktop.MeloXDesktopProjectLicenses()
+                }
+            }
+        }
+        return
+    }
     MeloXGlassDialog(true, onDismiss = {}, modifier = Modifier.testTag("onboarding-legal")) {
         Text(pinnedString("legal_welcome"), style = MaterialTheme.typography.titleLarge)
         Text(pinnedString("legal_welcome_body"), Modifier.padding(top = 9.dp),
@@ -155,9 +186,17 @@ internal fun MeloXFirstLaunchLegalConsent(onAgree: () -> Unit, onDecline: () -> 
         MeloXLegalLinks(Modifier.padding(top = 10.dp))
         Text(pinnedString("legal_agree_note"), Modifier.padding(top = 8.dp),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .54f), fontSize = 12.sp, lineHeight = 17.sp)
-        Text(pinnedString("legal_project"), Modifier.align(Alignment.CenterHorizontally).clip(MaterialTheme.shapes.small)
-            .testTag("onboarding-project").clickable(role = Role.Button, onClick = onOpenProject).padding(horizontal = 8.dp, vertical = 8.dp),
-            color = MeloXSystemColors.Blue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        // Both are optional. Browsing notices never completes onboarding or grants cloud consent.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            androidx.compose.material3.TextButton(onClick = onOpenProject,
+                modifier = Modifier.weight(1f).testTag("onboarding-project")) {
+                Text(pinnedString("legal_project"), textAlign = TextAlign.Center)
+            }
+            androidx.compose.material3.TextButton(onClick = { viewingCredits = true },
+                modifier = Modifier.weight(1f).testTag("onboarding-licenses")) {
+                Text(melox.ui.desktop.desktopString("ui.legal.projects_licenses.title"), textAlign = TextAlign.Center)
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MeloXGlassButton(onDecline, Modifier.weight(1f).testTag("onboarding-decline"), style = MeloXGlassButtonStyle.Plain) { Text(pinnedString("legal_decline_exit")) }
             MeloXGlassButton(onAgree, Modifier.weight(1f).testTag("onboarding-agree"), style = MeloXGlassButtonStyle.BorderedProminent) { Text(pinnedString("legal_agree_continue")) }
@@ -169,10 +208,15 @@ internal const val MELOX_CLOUD_CONTROL_MESSAGE =
     "我希望你能了解最新的功能：云控。关于云控，你可以在“云控隐私协议”里面查看详细内容。云控只用于控制音乐源及其下属兼容功能，不用于其他目的。启用后，MeloX 会在每次应用进入前台时检查一次签名配置，并在应用保持前台运行期间每两小时检查一次。你可以选择拒绝或确定；确定代表你同意云控隐私协议，拒绝不会影响未依赖云控的功能，之后也可以随时在设置中修改选择。"
 
 @Composable
-internal fun MeloXConnectServiceDialog(onLater: () -> Unit, onLogin: () -> Unit) {
+internal fun MeloXConnectServiceDialog(
+    onLater: () -> Unit,
+    onLogin: () -> Unit,
+    appearanceChoice: @Composable () -> Unit,
+) {
     MeloXGlassDialog(true, onDismiss = onLater, modifier = Modifier.testTag("onboarding-connect")) {
         Text(pinnedString("app_connect_title"), style = MaterialTheme.typography.titleLarge)
         Text(pinnedString("app_connect_body"), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .64f))
+        Column(Modifier.fillMaxWidth().padding(top = 16.dp)) { appearanceChoice() }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MeloXGlassButton(onLater, Modifier.weight(1f).testTag("onboarding-later"), style = MeloXGlassButtonStyle.Plain) { Text(pinnedString("app_later")) }
             MeloXGlassButton(onLogin, Modifier.weight(1f).testTag("onboarding-login"), style = MeloXGlassButtonStyle.BorderedProminent) { Text(pinnedString("app_login_netease")) }

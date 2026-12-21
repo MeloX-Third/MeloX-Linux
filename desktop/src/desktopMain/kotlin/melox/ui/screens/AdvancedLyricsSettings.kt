@@ -20,7 +20,9 @@ import kotlin.math.roundToInt
 internal fun AdvancedLyricsSettings() {
     val r = MeloXSettingsRuntime
     Column(Modifier.testTag("advanced-lyrics-settings")) {
+        DesktopLocalAutoSyncSettings()
         LyricsGroup(topSpacing = false) {
+            SharedLyricReadSetting()
             Box(Modifier.testTag("lyrics_style")) {
                 MeloXSettingsDropdown(pinnedString("settings_lyrics_style"), r.lyricsStyle,
                     listOf(MeloXLyricsStyle.AppleMusic to "Apple Music", MeloXLyricsStyle.Eva to pinnedString("settings_lyrics_style_eva"),
@@ -37,6 +39,7 @@ internal fun AdvancedLyricsSettings() {
             }
             LyricsToggle("settings_lyrics_auto_select", "lyrics_auto_select", r.automaticLyricSelectionEnabled)
             LyricsToggle("settings_lyrics_word_by_word", "lyrics_word_by_word", r.lyricWordByWordEnabled)
+            LyricsToggle("settings_lyrics_qq_bracket_backing", "lyrics_qq_bracket_backing", r.qqBracketBackingVocals)
             LyricsToggle("settings_lyrics_pseudo_timing", "lyrics_pseudo_timing", r.lyricPseudoTimingEnabled, "settings_lyrics_pseudo_timing_note")
             LyricsToggle("settings_lyrics_tap_seek", "lyrics_tap_seek", r.lyricTapSeekEnabled)
             LyricsToggle("settings_lyrics_long_press_share", "lyrics_long_press_share", r.lyricLongPressShareEnabled)

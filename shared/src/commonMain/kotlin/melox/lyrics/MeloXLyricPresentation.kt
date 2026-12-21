@@ -196,11 +196,32 @@ object MeloXLyricPresentation {
     fun interludes(lines: List<LyricLine>): List<Interlude> = buildList {
         lines.forEachIndexed { index, line ->
             val previous = lines.getOrNull(index - 1)
-            val start = if (previous == null) 0L else max(previous.timeMs + (previous.durationMs ?: 0L),
-                previous.syllables.maxOfOrNull { it.endTimeMs } ?: previous.timeMs)
+            // An accompanying part is audible activity, not an instrumental gap.
+            val start = if (previous == null) 0L else maxOf(previous.timeMs.plusLyricDuration(previous.durationMs ?: 0L),
+                previous.syllables.maxOfOrNull { it.endTimeMs } ?: previous.timeMs,
+                previous.accompaniment.maxOfOrNull(LyricTimelineProcessor::accompanimentEndMs) ?: previous.timeMs)
             val end = (line.timeMs - 250L).coerceAtLeast(start)
             if (end - start >= 4_000L) add(Interlude(start, end, line.timeMs, index))
         }
+    }
+
+    /** Android 70f69074: the gap opens and closes with the same ease-out, including on seeks. */
+    fun interludeGapProgress(positionMs: Long, startMs: Long, countdownEndMs: Long, nextLyricMs: Long, motionMs: Long): Float {
+        if (positionMs < startMs || positionMs >= nextLyricMs) return 0f
+        if (motionMs == 0L) return 1f
+        if (positionMs >= countdownEndMs) return 1f - scrollEasing((positionMs - countdownEndMs).toFloat() / (nextLyricMs - countdownEndMs))
+        return scrollEasing((positionMs - startMs).toFloat() / motionMs)
+    }
+
+    fun interludeDotBrightness(progress: Float, index: Int): Float {
+        val phase = (progress * 3f - index).coerceIn(0f, 1f)
+        return phase * phase * (3f - 2f * phase)
+    }
+
+    fun interludeBreathingScale(elapsedMs: Long, reduceMotion: Boolean): Float {
+        if (reduceMotion) return 1f
+        val phase = (elapsedMs % 3_000L).toDouble() / 3_000.0
+        return 1f + kotlin.math.sin(phase * 2.0 * kotlin.math.PI).toFloat() * .05f
     }
 
     data class CascadeTiming(val delayMs: Float, val durationMs: Float)
@@ -238,4 +259,16 @@ object MeloXLyricPresentation {
 
     fun smoothStep(value: Float): Float = value.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
     fun smootherStep(value: Float): Float = value.coerceIn(0f, 1f).let { it * it * it * (it * (it * 6f - 15f) + 10f) }
+
+    /** Android 70f69074: a nearby cue shortens the scroll, but never below the minimum. */
+    fun followDurationMs(fullDurationMs: Float, untilNextCueMs: Float?, minimumDurationMs: Float): Float {
+        val minimum = minimumDurationMs.coerceIn(50f, fullDurationMs.coerceAtLeast(50f))
+        return (untilNextCueMs ?: fullDurationMs).coerceIn(minimum, fullDurationMs.coerceAtLeast(minimum))
+    }
+
+    /** Cubic ease-out: starts quickly, then slows into the target. */
+    fun scrollEasing(fraction: Float): Float {
+        val remaining = 1f - fraction.coerceIn(0f, 1f)
+        return 1f - remaining * remaining * remaining
+    }
 }

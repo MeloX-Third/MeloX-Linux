@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
@@ -52,6 +53,7 @@ import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.navigation.MeloXCollectionLaunchBus
 import melox.ui.navigation.MeloXCollectionTarget
 import melox.ui.navigation.MeloXSearchLaunchBus
+import melox.ui.navigation.localSongDetailsCopyText
 import melox.ui.navigation.songShareUrl
 import melox.network.MeloXSearchKind
 import melox.ui.theme.MeloXDesktopTextFontFamily
@@ -66,6 +68,8 @@ internal fun MeloXDesktopSongMenu(
     sourceOwnedPlaylistId: Long? = null,
     sourceProviderPlaylist: MusicPlaylistSummary? = null,
     onSourcePlaylistChanged: (() -> Unit)? = null,
+    localMoves: List<DesktopLocalPlaylistMove> = emptyList(),
+    onLocalMove: (suspend (DesktopLocalPlaylistMove) -> Unit)? = null,
 ) = key(song) {
     val scope = rememberCoroutineScope()
     val cookie = remember { { NeteaseSessionStore.readCookie() } }
@@ -75,6 +79,12 @@ internal fun MeloXDesktopSongMenu(
     val provider = remember(track?.id?.source) { track?.let { MeloXMusicProviders.create()[it.id.source] } }
     val writer = provider as? PlaylistWriteCapability
     val sync = provider as? PlaylistSyncCapability
+    val localPlaylist = sourceProviderPlaylist?.id?.let { it == melox.music.model.MusicResourceId(MusicSource.Local, it.value) } == true
+    val requestedRemoval = LocalDesktopPlaylistRemoval.current?.takeIf { it.playlist.id == sourceProviderPlaylist?.id && it.occurrence.track == track?.id }
+    var localRemovalForConfirmation by remember { mutableStateOf<DesktopLocalPlaylistOccurrenceRemoval?>(null) }
+    val local = (provider as? melox.provider.local.LocalProvider)?.takeIf { track?.id?.source == MusicSource.Local }
+    val localRevision by melox.music.provider.MeloXUnifiedFavorites.revision.collectAsState()
+    val appLocal = track?.id?.source == MusicSource.Local && remember(localRevision) { runCatching { melox.music.provider.MeloXUnifiedFavorites.enabled() }.getOrDefault(false) }
     val favoriteReader = provider as? FavoriteStateCapability
     val favoriteWriter = provider as? FavoriteCapability
     val loggedIn = NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())
@@ -86,17 +96,19 @@ internal fun MeloXDesktopSongMenu(
     var playlistError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(true) }
+    var wikiOpen by remember { mutableStateOf(false) }
+    val feedbackGate = LocalRecommendationFeedbackGate.current
+    val feedbackSessionRevision by NeteaseSessionStore.revision.collectAsState()
+    val feedbackAvailable = remember(feedbackGate, song, feedbackSessionRevision) { feedbackGate.isAvailable(song) }
+    val feedbackCopy = recommendationFeedbackCopy(java.util.Locale.getDefault().language == "zh")
+    var feedbackRequest by remember { mutableStateOf<PendingRecommendationFeedback?>(null) }
     var addOpen by remember { mutableStateOf(false) }
+    var sleepOpen by remember { mutableStateOf(false) }
+    val offsetTrack = song.providerTrack?.id?.takeIf { it.source == melox.music.model.MusicSource.Bilibili }
+    // Closing the editor on track/source change prevents editing the previous selection.
+    var lyricOffsetOpen by remember(offsetTrack) { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
-    val menuFocus = remember { FocusRequester() }
-    val submenuFocus = remember { FocusRequester() }
-    LaunchedEffect(menuOpen, addOpen) {
-        if (menuOpen) {
-            withFrameNanos { }
-            if (addOpen) submenuFocus.requestFocus() else menuFocus.requestFocus()
-        }
-    }
 
     fun operation(action: suspend () -> Unit) {
         if (busy) return
@@ -108,14 +120,15 @@ internal fun MeloXDesktopSongMenu(
             finally { busy = false }
         }
     }
-    suspend fun readFavorite(): Boolean = if (id != null) {
+    suspend fun readFavorite(): Boolean = if (appLocal) withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.contains(requireNotNull(track)) } else if (id != null) {
         check(loggedIn) { desktopString("ui.desktop.sidebar.not_signed_in") }
         val user = NeteaseSearchClient(cookieProvider = cookie).accountProfile().userId
         withContext(Dispatchers.IO) { id in NeteaseLibraryClient(cookie).likedSongIdsBlocking(user) }
     } else requireNotNull(favoriteReader).isFavorite(requireNotNull(track))
 
-    LaunchedEffect(song) {
-        if (id != null && loggedIn || favoriteReader != null) {
+    LaunchedEffect(song, localRevision) {
+        liked = null
+        if (appLocal || id != null && loggedIn || favoriteReader != null) {
             try { liked = readFavorite() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Unknown is not an invented unliked state. Click retries the real reader. */ }
@@ -149,10 +162,57 @@ internal fun MeloXDesktopSongMenu(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = PopupProperties(focusable = true),
     ) {
+        val menuFocus = remember { FocusRequester() }
+        val submenuFocus = remember { FocusRequester() }
+        var menuPlaced by remember { mutableStateOf(false) }
+        var submenuPlaced by remember(addOpen) { mutableStateOf(false) }
+        // The Popup is a separate composition. Wait for its actual focus node,
+        // not an arbitrary host frame which can arrive before the popup attaches.
+        LaunchedEffect(menuPlaced, submenuPlaced, addOpen, lyricOffsetOpen) {
+            if (addOpen && submenuPlaced) submenuFocus.requestFocus()
+            if (!addOpen && !lyricOffsetOpen && menuPlaced) menuFocus.requestFocus()
+        }
         DesktopMenuSurface(Modifier.width(266.dp).testTag("desktop-song-menu")
             .focusRequester(menuFocus).onPreviewKeyEvent {
-                if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) onDismiss(); true } else false
-            }.focusable()) {
+                if (it.key == Key.Escape) {
+                    if (it.type == KeyEventType.KeyUp) { if (lyricOffsetOpen) lyricOffsetOpen = false else if (sleepOpen) sleepOpen = false else onDismiss() }
+                    true
+                } else false
+            }.focusable().onGloballyPositioned { menuPlaced = true }) content@{
+            if (lyricOffsetOpen && offsetTrack != null) {
+                val offsetFocus = remember(offsetTrack) { FocusRequester() }
+                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+                var positioned by remember(offsetTrack) { mutableStateOf(false) }
+                LaunchedEffect(positioned) { if (positioned) offsetFocus.requestFocus() }
+                // Popup and page are separate owners: do not sample the host window or any private text.
+                CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides null) {
+                    melox.ui.screens.BilibiliOffset(song, Modifier.focusRequester(offsetFocus)
+                        .onPreviewKeyEvent { event ->
+                            // The wide popup owns arrow navigation; commit exactly one 100ms step in either renderer.
+                            val store = melox.provider.bilibili.BilibiliLyricOffsetStore
+                            val current = store.read(offsetTrack.value)
+                            val step = if (rtl) -100 else 100
+                            val next = when (event.key) {
+                                Key.DirectionRight -> current + step
+                                Key.DirectionLeft -> current - step
+                                Key.MoveHome -> -5_000
+                                Key.MoveEnd -> 5_000
+                                else -> return@onPreviewKeyEvent false
+                            }
+                            if (event.type == KeyEventType.KeyDown) store.write(offsetTrack.value, next.coerceIn(-5_000, 5_000))
+                            true
+                        }.focusable().onGloballyPositioned { positioned = true })
+                }
+                DesktopSongMenuItem("ui.common.back", MeloXSymbol.ChevronLeft, "lyric-offset-back") { lyricOffsetOpen = false }
+                return@content
+            }
+            if (sleepOpen) {
+                MeloXSleepTimerRows(onDismiss) { label, id, action ->
+                    DesktopSongMenuItem(null, MeloXSymbol.Clock, "sleep-$id", label = label, onClick = action)
+                }
+                DesktopSongMenuItem("ui.sleep.back", MeloXSymbol.ChevronLeft, "sleep-back") { sleepOpen = false }
+                return@content
+            }
             DesktopSongMenuItem("ui.player.play_next", MeloXSymbol.NextTrack, "next", !busy) { PlaybackCommands.playNext(song); onDismiss() }
             DesktopSongMenuItem("ui.player.add_to_queue", MeloXSymbol.Badge, "queue", !busy) { PlaybackCommands.addToQueue(song); onDismiss() }
             Box {
@@ -160,7 +220,7 @@ internal fun MeloXDesktopSongMenu(
                 DropdownMenu(addOpen, { addOpen = false }, modifier = Modifier.width(264.dp).testTag("desktop-song-add-menu")
                     .focusRequester(submenuFocus).onPreviewKeyEvent {
                         if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) addOpen = false; true } else false
-                    }.focusable()) {
+                    }.focusable().onGloballyPositioned { submenuPlaced = true }) {
                     DesktopSongMenuItem("ui.playlists.create.title", MeloXSymbol.Plus, "create", if (id != null) loggedIn else sync != null) {
                         addOpen = false; menuOpen = false; creating = true
                     }
@@ -181,43 +241,99 @@ internal fun MeloXDesktopSongMenu(
                     } }
                 }
             }
-            if (sourceOwnedPlaylistId != null && id != null || sourceProviderPlaylist != null && sync != null) {
-                DesktopSongMenuItem("ui.playlists.remove_song", MeloXSymbol.Trash, "remove", !busy) { menuOpen = false; removing = true }
+            if (requestedRemoval != null || !localPlaylist &&
+                (sourceOwnedPlaylistId != null && id != null || sourceProviderPlaylist != null && sync != null)) {
+                DesktopSongMenuItem("ui.playlists.remove_song", MeloXSymbol.Trash, "remove", !busy) {
+                    localRemovalForConfirmation = requestedRemoval
+                    menuOpen = false
+                    removing = true
+                }
+            }
+            if (onLocalMove != null && track?.id?.source == MusicSource.Local) {
+                localMoves.forEach { move ->
+                    DesktopSongMenuItem(null, null, if (move.upward) "local-move-up" else "local-move-down",
+                        !busy, label = move.label(java.util.Locale.getDefault())) {
+                        operation {
+                            onLocalMove(move)
+                            onSourcePlaylistChanged?.invoke()
+                            onDismiss()
+                        }
+                    }
+                }
             }
             DesktopMenuDivider()
             DesktopSongMenuItem(if (liked == true) "ui.song.unlike" else "ui.song.like", if (liked == true) MeloXSymbol.StarFill else MeloXSymbol.Star,
-                "favorite", !busy && (id != null || favoriteReader != null && favoriteWriter != null)) {
+                "favorite", !busy && (appLocal || id != null || favoriteReader != null && favoriteWriter != null)) {
                 operation {
                     val desired = !(liked ?: readFavorite())
-                    if (id != null) operations.setSongLiked(id, desired) else requireNotNull(favoriteWriter).setFavorite(requireNotNull(track), desired)
+                    if (appLocal) withContext(Dispatchers.IO) { melox.music.provider.MeloXUnifiedFavorites.set(requireNotNull(track), desired) }
+                    else if (id != null) operations.setSongLiked(id, desired) else requireNotNull(favoriteWriter).setFavorite(requireNotNull(track), desired)
                     liked = desired; onDismiss()
                 }
             }
-            DesktopSongMenuItem("ui.common.download", MeloXSymbol.Download, "download", !busy && id != null) {
+            if(track?.id?.source != MusicSource.Local) DesktopSongMenuItem("ui.common.download", MeloXSymbol.Download, "download", !busy && id != null) {
                 MeloXDownloadStore.instance().start(song, MusicQualityPreferences.read(), sourcePlaylist); onDismiss()
             }
             DesktopMenuDivider()
+            if (offsetTrack != null) DesktopSongMenuItem(null, MeloXSymbol.Clock, "lyric-offset", !busy,
+                label = melox.ui.legal.pinnedString("player_lyric_offset"), submenu = true) { lyricOffsetOpen = true }
+            DesktopSongMenuItem("ui.sleep.title", MeloXSymbol.Moon, "sleep", !busy, submenu = true) {
+                addOpen = false; sleepOpen = true
+            }
+            if (feedbackAvailable) {
+                DesktopSongMenuItem(null, MeloXSymbol.XMark, "netease-recommendation-feedback", !busy, label = feedbackCopy.title) {
+                    feedbackGate.open(song)?.let { feedbackRequest = it; menuOpen = false }
+                }
+            }
+            if (id != null) DesktopSongMenuItem(null, MeloXSymbol.Book, "wiki", !busy,
+                label = melox.ui.legal.pinnedString("desktop_song_wiki_title")) {
+                menuOpen = false
+                wikiOpen = true
+            }
             DesktopSongMenuItem("ui.song.view_information", MeloXSymbol.Info, "information") {
-                song.neteaseSongId?.let { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Song(it)) }
+                song.neteaseSongId?.let { MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Song(it, song)) }
                     ?: MeloXSearchLaunchBus.post(song.name, MeloXSearchKind.Songs, track?.id?.source ?: MusicSource.Netease)
                 onDismiss()
             }
             if (song.artists.isNotBlank()) DesktopSongMenuItem("ui.artist.go_to_generic", MeloXSymbol.Person, "artist") {
+                val indexedTarget = song.indexedLocalGroupTarget(SonifyLocalGroupKind.Artist)
+                if (indexedTarget != null) {
+                    onDismiss()
+                    MeloXCollectionLaunchBus.open(indexedTarget)
+                    return@DesktopSongMenuItem
+                }
                 val artistId = song.artistId ?: track?.artists?.firstOrNull()?.id?.value?.toLongOrNull()
                 if (id != null && artistId != null) MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Artist(artistId))
                 else MeloXSearchLaunchBus.post(song.artists, MeloXSearchKind.Artists, track?.id?.source ?: MusicSource.Netease)
                 onDismiss()
             }
             if (song.album.isNotBlank()) DesktopSongMenuItem("ui.common.album", MeloXSymbol.Library, "album") {
+                val indexedTarget = song.indexedLocalGroupTarget(SonifyLocalGroupKind.Album)
+                if (indexedTarget != null) {
+                    onDismiss()
+                    MeloXCollectionLaunchBus.open(indexedTarget)
+                    return@DesktopSongMenuItem
+                }
                 val albumId = song.albumId ?: track?.album?.id?.value?.toLongOrNull()
                 if (id != null && albumId != null) MeloXCollectionLaunchBus.open(MeloXCollectionTarget.Album(albumId, song.album))
                 else MeloXSearchLaunchBus.post(song.album, MeloXSearchKind.Albums, track?.id?.source ?: MusicSource.Netease)
                 onDismiss()
             }
-            DesktopSongMenuItem("ui.common.share", MeloXSymbol.Share, "share", songShareUrl(song) != null) {
-                operation {
-                    java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(requireNotNull(songShareUrl(song))), null)
-                    onDismiss()
+            if (track?.id?.source == MusicSource.Local) {
+                val text = localSongDetailsCopyText(song)
+                DesktopSongMenuItem("ui.song.copy_local_details", MeloXSymbol.Share, "copy-local-details", text != null) {
+                    operation {
+                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(
+                            java.awt.datatransfer.StringSelection(requireNotNull(text)), null)
+                        onDismiss()
+                    }
+                }
+            } else {
+                DesktopSongMenuItem("ui.common.share", MeloXSymbol.Share, "share", songShareUrl(song) != null) {
+                    operation {
+                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(requireNotNull(songShareUrl(song))), null)
+                        onDismiss()
+                    }
                 }
             }
         }
@@ -225,21 +341,45 @@ internal fun MeloXDesktopSongMenu(
     if (creating) DesktopPlaylistCreation(
         privateSupported = id != null, busy = busy, error = error,
         onDismiss = { if (!busy) onDismiss() },
+        confirmKey = if (local != null) "ui.playlists.create.add_selected" else "ui.playlists.create.action",
     ) { name, private ->
         operation {
-            // Mac's create action creates a playlist; adding to it is a separate menu action.
-            if (id != null) operations.createPlaylist(name, private) else requireNotNull(sync).createPlaylist(name)
+            when {
+                // Offline local media can be committed in a single write. External creation is unchanged.
+                local != null -> local.createPlaylistWithTrack(name, requireNotNull(track))
+                id != null -> operations.createPlaylist(name, private)
+                else -> requireNotNull(sync).createPlaylist(name)
+            }
             onSourcePlaylistChanged?.invoke(); onDismiss()
         }
     }
-    if (removing) DesktopMessageDialog("ui.playlists.remove_song", desktopFormat("ui.playlists.remove_song.message", song.name),
+    feedbackRequest?.let { request ->
+        RecommendationFeedbackDialog(request, feedbackCopy) {
+            feedbackRequest = null
+            menuOpen = true
+        }
+    }
+    if (removing) DesktopMessageDialog("ui.playlists.remove_song",
+        localRemovalForConfirmation?.confirmation() ?: desktopFormat("ui.playlists.remove_song.message", song.name),
         onDismiss = { if (!busy) onDismiss() }, confirmKey = "ui.playlists.remove_song", enabled = !busy, onConfirm = {
             operation {
-                if (id != null && sourceOwnedPlaylistId != null) operations.removeSongFromPlaylist(id, sourceOwnedPlaylistId)
+                val selectedEntry = localRemovalForConfirmation
+                if (selectedEntry != null) {
+                    try {
+                        check(selectedEntry.playlist.id == sourceProviderPlaylist?.id && selectedEntry.occurrence.track == track?.id) {
+                            selectedEntry.staleMessage()
+                        }
+                        selectedEntry.commit()
+                    } finally {
+                        removing = false
+                        localRemovalForConfirmation = null
+                    }
+                } else if (id != null && sourceOwnedPlaylistId != null) operations.removeSongFromPlaylist(id, sourceOwnedPlaylistId)
                 else requireNotNull(sync).removeTrackFromPlaylist(requireNotNull(track), requireNotNull(sourceProviderPlaylist))
                 onSourcePlaylistChanged?.invoke(); onDismiss()
             }
         })
+    if (wikiOpen && id != null) DesktopSongWikiDialog(id, song.name, onDismiss)
     if (error != null && !creating) DesktopMessageDialog("ui.library.error.title", requireNotNull(error), onDismiss = { error = null })
 }
 
@@ -297,6 +437,14 @@ private fun DesktopSongMenuItem(key: String?, symbol: MeloXSymbol?, tag: String,
 
 @Composable
 internal fun DesktopPlaylistCreation(privateSupported: Boolean, busy: Boolean, error: String?, onDismiss: () -> Unit, onCreate: (String, Boolean) -> Unit) {
+    DesktopPlaylistCreation(privateSupported, busy, error, onDismiss, "ui.playlists.create.action", onCreate)
+}
+
+@Composable
+private fun DesktopPlaylistCreation(
+    privateSupported: Boolean, busy: Boolean, error: String?, onDismiss: () -> Unit,
+    confirmKey: String, onCreate: (String, Boolean) -> Unit,
+) {
     var name by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -308,7 +456,7 @@ internal fun DesktopPlaylistCreation(privateSupported: Boolean, busy: Boolean, e
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         DesktopDialogButton("ui.common.cancel", !busy, onClick = onDismiss)
                         Text(desktopString("ui.playlists.create.title"), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.SemiBold)
-                        DesktopDialogButton("ui.playlists.create.action", !busy && name.isNotBlank(), "desktop-playlist-create-confirm", prominent = true) { onCreate(name.trim(), private) }
+                        DesktopDialogButton(confirmKey, !busy && name.isNotBlank(), "desktop-playlist-create-confirm", prominent = true) { onCreate(name.trim(), private) }
                     }
                     HorizontalDivider(thickness = .5.dp)
                     Column(Modifier.padding(20.dp).clip(RoundedCornerShape(7.dp))

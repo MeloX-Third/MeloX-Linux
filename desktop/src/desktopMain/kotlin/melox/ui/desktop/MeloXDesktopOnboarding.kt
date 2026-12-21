@@ -29,7 +29,7 @@ import melox.settings.MeloXSettingsRuntime
 import melox.settings.MeloXThemeMode
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 import melox.ui.theme.MeloXDesktopTextFontFamily
 
 /** DesktopOnboardingDialog's three pages; phone onboarding retains its own state/UI. */
@@ -67,7 +67,9 @@ internal fun MeloXDesktopOnboarding(onFinish: (login: Boolean) -> Unit) {
                                 Text(desktopString("ui.legal.unofficial_disclaimer"), Modifier.widthIn(max = 520.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.weight(1f))
                             }
-                            1 -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                            1 -> Column(Modifier.fillMaxSize().desktopVerticalScroll().padding(horizontal = 24.dp, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                                DesktopSettingsForm { DesktopPageAppearanceChoice("desktop-onboarding-page_appearance") }
                                 DesktopSettingsForm {
                                     DesktopSettingsPicker(desktopString("ui.desktop.settings.appearance"), MeloXSettingsRuntime.themeMode, MeloXThemeMode.entries.map { it to desktopString("ui.settings.appearance.option.${it.name.lowercase()}") }, "desktop-onboarding-theme") { MeloXSettingsPreferences.setString("theme_mode", it.name) }
                                 }
@@ -86,7 +88,7 @@ internal fun MeloXDesktopOnboarding(onFinish: (login: Boolean) -> Unit) {
                                 Spacer(Modifier.weight(1f))
                                 val profile = session.profile
                                 if (profile != null) {
-                                    MeloXArtworkImage(profile.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(112.dp).clip(CircleShape))
+                                    MeloXBrowseArtworkImage(profile.avatarUrl, MaterialTheme.colorScheme.surfaceVariant, Modifier.size(112.dp).clip(CircleShape))
                                     Text(profile.nickname, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                                     Text(desktopString("ui.account.logged_in"), color = Color(0xFF228833))
                                 } else {

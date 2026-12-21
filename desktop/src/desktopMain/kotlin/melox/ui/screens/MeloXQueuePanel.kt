@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import melox.playback.MeloXPlaybackModeRuntime
 import melox.playback.PlaybackCommands
+import melox.ui.desktop.DesktopQueueReorderButton
+import melox.ui.desktop.upcomingQueueShortcuts
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.glass.meloXBackdropBlur
@@ -90,6 +92,7 @@ internal fun QueuePage(sourceColor: Color, interactive: Boolean = true, modifier
                     val entryId = queue.entryIds.getOrNull(index)
                     var dragOffset by remember(entryId) { mutableFloatStateOf(0f) }
                     Row(Modifier.fillMaxWidth().testTag("queue-track-$index").clip(RoundedCornerShape(12.dp))
+                        .upcomingQueueShortcuts(entryId, interactive)
                         .pointerInput(interactive, entryId, queue.index) {
                             if (!interactive || index <= queue.index) return@pointerInput
                             detectDragGesturesAfterLongPress(onDragEnd = { dragOffset = 0f }, onDragCancel = { dragOffset = 0f }) { change, amount ->
@@ -111,13 +114,16 @@ internal fun QueuePage(sourceColor: Color, interactive: Boolean = true, modifier
                             }
                         }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MeloXArtworkImage(song.artworkUrl, sourceColor, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
+                        MeloXPlaybackArtworkImage(song.nativeCoverId(), song.artworkUrl, sourceColor, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
                         Column(Modifier.weight(1f)) {
                             Text(song.name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(song.artists, color = Color.White.copy(alpha = .58f), fontSize = 14.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                         }
-                        if (index > queue.index) MeloXSymbolIcon(MeloXSymbol.ListBullet, size = 22, iconSize = 20, color = Color.White.copy(alpha = .48f))
+                        if (index > queue.index) {
+                            if (interactive) DesktopQueueReorderButton(queue, entryId, enabled = true, tint = Color.White.copy(alpha = .62f))
+                            else MeloXSymbolIcon(MeloXSymbol.ListBullet, size = 22, iconSize = 20, color = Color.White.copy(alpha = .48f))
+                        }
                     }
                 }
             }

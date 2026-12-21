@@ -3,6 +3,7 @@ package melox.player
 import melox.music.model.MusicTrack
 import melox.playback.MeloXAutoMixPlan
 import melox.playback.MeloXAutoMixFadeCurve
+import melox.playback.MeloXPlaybackModePreferences
 import melox.playback.MeloXAutoMixTransitionRuntime
 import melox.platform.logDebug
 import melox.platform.logError
@@ -94,7 +95,8 @@ object AudioPlayer {
 
     fun reportFailure(error: Throwable): Unit = synchronized(playbackLock) {
         ready.set(false)
-        _state.value = _state.value.copy(isLoading = false, isPlaying = false, isPaused = false,
+        // A late failure must not erase the visible pause intent. Error still enables an explicit retry.
+        _state.value = _state.value.copy(isLoading = false, isPlaying = false,
             isFinished = false,
             errorKind = (error as? AudioPlaybackFailure)?.kind,
             error = error.message?.takeIf { it.isNotBlank() } ?: "播放失败")
@@ -149,7 +151,10 @@ object AudioPlayer {
         if (_currentTrack.value?.id != outgoing.id || engine.hasMix()) return false
         owner.tracks[trackKey(incoming)] = incoming
         owner.handoff = { onHandoff(_positionMs.value) }
-        val prepared = engine.prepareIncoming(MeloXDeckSource(uri, headers, identity = trackKey(incoming), durationMs = incoming.durationMs ?: 0), plan, curve)
+        val prepared = engine.prepareIncoming(
+            MeloXDeckSource(uri, headers, identity = trackKey(incoming), durationMs = incoming.durationMs ?: 0),
+            plan,
+        ) { MeloXPlaybackModePreferences.fadeCurveAtMixStart(curve) }
         if (prepared && session.get() === owner && dualSession.get() === engine && engine.hasMix()) {
             MeloXAutoMixTransitionRuntime.status("prepared")
             return true
@@ -277,7 +282,8 @@ object AudioPlayer {
                 }
                 currentLine = line
             }
-            val buffer = ByteArray(PCM_SAMPLE_RATE * PCM_BYTES_PER_FRAME / 5)
+            val buffer = ByteArray(PCM_SAMPLE_RATE * PCM_BYTES_PER_FRAME / 20)
+            val outputQueue = MeloXPcmQueueBudget()
             val equalizer = melox.playback.MeloXEqualizerController()
             var started = false
             var endedNaturally = false
@@ -353,6 +359,7 @@ object AudioPlayer {
                     }
                     equalizer.process(buffer, read, volumeLinear)
                     val written = writePcmBlock(line, buffer, read,
+                        queueBudget = outputQueue,
                         isCurrent = { session.get() === request && seekRevision.get() == launchedRevision },
                         isPaused = paused::get, pauseVersion = pauseVersion::get,
                         startIfPlaying = { synchronized(playbackLock) {
@@ -616,9 +623,18 @@ internal object FfmpegLocator {
                 return previous.file
             }
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        input.use { stream -> java.security.DigestInputStream(stream, digest).use { it.copyTo(java.io.OutputStream.nullOutputStream()) } }
-        val hash = digest.digest()
+        val packed = input.use(BundledDecoderIdentity::observe)
+        if (name == "decoder/ffmpeg" || name == "decoder/ffmpeg.exe") {
+            val manifest = loader.getResourceAsStream("decoder/manifest.json")?.use {
+                val bytes = it.readNBytes(8193)
+                if (bytes.size <= 8192) bytes.decodeToString() else null
+            }
+            if (manifest == null || !BundledDecoderIdentity.matches(name, packed, manifest)) {
+                logDebug("AudioPlayer", "Bundled decoder does not match its manifest; check Git LFS and repackage")
+                return null
+            }
+        }
+        val hash = packed.sha256
         fun matches(file: File): Boolean = file.isFile && file.inputStream().use { stream ->
             val check = java.security.MessageDigest.getInstance("SHA-256")
             java.security.DigestInputStream(stream, check).use { it.copyTo(java.io.OutputStream.nullOutputStream()) }

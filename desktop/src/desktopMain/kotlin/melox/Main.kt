@@ -7,6 +7,10 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import melox.ui.MeloXApp
+import melox.settings.DesktopShellGeometry
+import melox.settings.DesktopShellLayoutMode
+import melox.settings.DesktopShellLayoutPreference
+import melox.settings.DesktopShellSize
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -45,6 +49,13 @@ fun main() {
 
     try {
         melox.settings.MeloXSettingsPreferences.initializeCritical()
+        val workArea = runCatching {
+            java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds.let {
+                DesktopShellSize(it.width.toFloat(), it.height.toFloat())
+            }
+        }.getOrNull()
+        val launchSize = DesktopShellGeometry.initialSize(DesktopShellLayoutPreference.mode, workArea)
+        DesktopShellLayoutPreference.onWindowSize(launchSize, initial = true)
         application {
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { melox.lan.MeloXLanRuntime.start() }
@@ -56,9 +67,11 @@ fun main() {
                 }
             }
             val windowState = rememberWindowState(
-                width = if (melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled) 1280.dp else 427.dp,
-                height = if (melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled) 800.dp else 924.dp,
-                position = WindowPosition.PlatformDefault,
+                width = launchSize.widthDp.dp,
+                height = launchSize.heightDp.dp,
+                position = if (DesktopShellLayoutPreference.mode == DesktopShellLayoutMode.Automatic) {
+                    WindowPosition.Aligned(androidx.compose.ui.Alignment.Center)
+                } else WindowPosition.PlatformDefault,
             )
             var windowVisible by remember { mutableStateOf(true) }
             var trayInstalled by remember { mutableStateOf(false) }
@@ -74,6 +87,7 @@ fun main() {
             val showWindow: () -> Unit = { windowVisible = true; windowState.isMinimized = false; restoreRequest++ }
             val currentShow by rememberUpdatedState(showWindow)
             val currentQuit by rememberUpdatedState(quitApplication)
+            LaunchedEffect(Unit) { melox.platform.MeloXLinuxMediaSession.bind { currentShow() } }
             val closeToTray = melox.settings.MeloXSettingsRuntime.closeToTrayEnabled
             DisposableEffect(closeToTray) {
                 if (!closeToTray && !windowVisible) currentShow()
@@ -98,18 +112,34 @@ fun main() {
                 LaunchedEffect(windowVisible, restoreRequest) {
                     if (windowVisible && restoreRequest > 0) { window.toFront(); window.requestFocus() }
                 }
-                val desktopLayout = melox.settings.MeloXSettingsRuntime.desktopLayoutEnabled
-                androidx.compose.runtime.DisposableEffect(window, desktopLayout) {
+                val shellMode = DesktopShellLayoutPreference.mode
+                val shellContainer = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+                val shellDensity = androidx.compose.ui.platform.LocalDensity.current
+                val shellSize = with(shellDensity) {
+                    DesktopShellSize(shellContainer.width.toDp().value, shellContainer.height.toDp().value)
+                }
+                androidx.compose.runtime.LaunchedEffect(shellMode, shellSize) {
+                    DesktopShellLayoutPreference.onWindowSize(shellSize)
+                }
+                // Automatic must be able to shrink below the wide threshold again.
+                // The historical minimum applies only to deliberate or legacy Wide.
+                val explicitWide = shellMode == DesktopShellLayoutMode.Wide
+                androidx.compose.runtime.DisposableEffect(window, explicitWide) {
                     val previousMinimum = window.minimumSize
-                    if (desktopLayout) {
+                    if (explicitWide) {
                         val frame = window.insets
-                        window.minimumSize = java.awt.Dimension(980 + frame.left + frame.right, 540 + frame.top + frame.bottom)
+                        window.minimumSize = java.awt.Dimension(
+                            DesktopShellGeometry.WideMinWidthDp.toInt() + frame.left + frame.right,
+                            DesktopShellGeometry.WideMinHeightDp.toInt() + frame.top + frame.bottom,
+                        )
                     }
                     onDispose { window.minimumSize = previousMinimum }
                 }
-                androidx.compose.runtime.LaunchedEffect(desktopLayout) {
-                    if (desktopLayout) windowState.size = androidx.compose.ui.unit.DpSize(
-                        maxOf(windowState.size.width, 980.dp), maxOf(windowState.size.height, 540.dp))
+                androidx.compose.runtime.LaunchedEffect(explicitWide) {
+                    if (explicitWide) windowState.size = androidx.compose.ui.unit.DpSize(
+                        maxOf(windowState.size.width, DesktopShellGeometry.WideMinWidthDp.dp),
+                        maxOf(windowState.size.height, DesktopShellGeometry.WideMinHeightDp.dp),
+                    )
                 }
                 val immersiveOwner = androidx.compose.runtime.remember(windowState, window) { melox.ui.player.MeloXImmersiveWindowOwner(windowState, window) }
                 androidx.compose.runtime.DisposableEffect(immersiveOwner) { onDispose { immersiveOwner.close() } }
@@ -143,6 +173,7 @@ fun main() {
                     MeloXApp(onExit = quitApplication)
                 }
             }
+            if (melox.settings.MeloXSettingsRuntime.floatingLyricsEnabled) melox.ui.screens.FloatingLyricsWindow()
         }
     } catch (e: Exception) {
         val sw = StringWriter()

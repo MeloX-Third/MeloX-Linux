@@ -5,6 +5,7 @@ import melox.audio.MusicQualityPreferences
 import melox.audio.MusicQualityRuntime
 import melox.download.MeloXDownloadStore
 import melox.model.SearchSong
+import melox.library.PlaylistTrackOccurrence
 import melox.music.model.MusicSource
 import melox.music.model.MusicTrack
 import melox.music.provider.PlaybackAccountStore
@@ -25,6 +26,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,16 +59,26 @@ fun classicQueueIndex(songs: List<SearchSong>, currentIndex: Int, track: MusicTr
 data class PlaybackQueueSnapshot(
     val songs: List<SearchSong>,
     val index: Int,
-    val origins: List<String> = emptyList(),
-    val entryIds: List<String> = emptyList(),
-)
+    val origins: List<String>,
+    val entryIds: List<String>,
+    val activePlaylistOccurrence: PlaylistTrackOccurrence?,
+) {
+    constructor(
+        songs: List<SearchSong>, index: Int,
+        origins: List<String> = emptyList(), entryIds: List<String> = emptyList(),
+    ) : this(songs, index, origins, entryIds, null)
+}
 
 data class QueueEntry(
     val song: SearchSong,
     val origin: String,
     val originalIndex: Int,
     val entryId: String,
-)
+    val playlistOccurrence: PlaylistTrackOccurrence?,
+) {
+    constructor(song: SearchSong, origin: String, originalIndex: Int, entryId: String) :
+        this(song, origin, originalIndex, entryId, null)
+}
 
 object PlaybackCommands {
     private const val TAG = "MeloXPlayback"
@@ -88,17 +102,46 @@ object PlaybackCommands {
     private val _queue = MutableStateFlow(PlaybackQueueSnapshot(emptyList(), -1))
     val queue: StateFlow<PlaybackQueueSnapshot> = _queue.asStateFlow()
 
+    /** A local discontinuity notification for the desktop OS bridge; contains no track identifiers. */
+    val systemMediaSeekEvents: Flow<Unit> = MeloXPlaybackEvents.flow
+        .filter { it.kind == MeloXPlaybackEvents.Kind.Seek }.map { Unit }
+
     internal fun publishQueue(player: MeloXDesktopPlayer) {
         val entries = player.entries()
+        val index = player.currentMediaItemIndex
         _queue.value = PlaybackQueueSnapshot(
             songs = entries.map { it.song },
-            index = player.currentMediaItemIndex,
+            index = index,
             origins = entries.map { it.origin },
             entryIds = entries.map { it.entryId },
+            activePlaylistOccurrence = entries.getOrNull(index)?.playlistOccurrence,
         )
         player.persistSnapshot()
         MeloXLastPlaybackStore.save(player)
         MeloXPlaybackEvents.publish(player, MeloXPlaybackEvents.Kind.Queue)
+    }
+
+    /** Only true Local playlist details supply provenance. Other queue callers are unchanged. */
+    fun playLocalPlaylistQueue(
+        rows: List<SearchSong>, occurrences: List<PlaylistTrackOccurrence?>, selectedQueueIndex: Int,
+    ) {
+        if (selectedQueueIndex !in rows.indices) return
+        val tracks = rows.map { it.providerTrack ?: return }
+        if (tracks.any { it.id.source != MusicSource.Local }) return
+        ProviderPlaybackCommands.playIndexedLocalQueue(tracks, selectedQueueIndex, vettedLocalPlaylistOccurrences(rows, occurrences))
+    }
+
+    /** Explicit queue-row activation, not the generic resume/seek-to-index action. */
+    fun activateQueueEntry(entryId: String) {
+        val player = playerController() ?: return
+        val index = player.entries().indexOfFirst { it.entryId == entryId }
+        if (index < 0) return
+        if (index == player.currentMediaItemIndex && !melox.lan.MeloXLanRuntime.isGuest) {
+            player.seekTo(0L)
+        } else {
+            player.seekToIndex(index)
+        }
+        player.play()
     }
 
     fun currentSongId(): Long? = (activeController as? MeloXDesktopPlayer)?.currentMediaItem?.toLongOrNull()
@@ -109,8 +152,27 @@ object PlaybackCommands {
         startPositionMs: Long = 0L,
         heartMode: Boolean = false,
         onFailure: ((Throwable) -> Unit)? = null,
+    ) = playDesktopQueue(songs, selectedSongId, startPositionMs, heartMode, null, onFailure)
+
+    fun playQueue(
+        songs: List<SearchSong>,
+        selectedSongId: Long,
+        startPositionMs: Long = 0L,
+        heartMode: Boolean = false,
+        selectedQueueIndex: Int,
+        onFailure: ((Throwable) -> Unit)? = null,
+    ) = playDesktopQueue(songs, selectedSongId, startPositionMs, heartMode, selectedQueueIndex, onFailure)
+
+    private fun playDesktopQueue(
+        songs: List<SearchSong>,
+        selectedSongId: Long,
+        startPositionMs: Long,
+        heartMode: Boolean,
+        selectedQueueIndex: Int?,
+        onFailure: ((Throwable) -> Unit)?,
     ) {
-        val selectedProviderTrack = songs.firstOrNull { it.id == selectedSongId }?.providerTrack
+        val sourceStartIndex = resolveDesktopQueueIndex(songs, selectedQueueIndex) { it.id == selectedSongId }
+        val selectedProviderTrack = songs.getOrNull(sourceStartIndex)?.providerTrack
         if (selectedProviderTrack != null) {
             val providerTracks = songs.mapNotNull(SearchSong::providerTrack)
             if (providerTracks.isEmpty()) return
@@ -118,6 +180,7 @@ object PlaybackCommands {
                 tracks = providerTracks,
                 selectedTrackId = selectedProviderTrack.id,
                 startPositionMs = startPositionMs,
+                selectedQueueIndex = songs.take(sourceStartIndex).count { it.providerTrack != null },
                 onFailure = onFailure,
             )
             return
@@ -129,8 +192,6 @@ object PlaybackCommands {
         CrossProviderPlaybackRuntime.clear()
         val downloads = MeloXDownloadStore.instance()
         val offline = !MeloXNetworkAvailability.isOnline()
-        val sourceStartIndex = songs.indexOfFirst { it.id == selectedSongId }
-            .takeIf { it >= 0 } ?: 0
         val playable = songs.mapIndexed { index, song -> index to song }
             .let { indexed ->
                 if (offline) indexed.filter { (_, song) -> downloads.contains(song.id) }
@@ -144,7 +205,7 @@ object PlaybackCommands {
             ?: playable.firstOrNull { it.first > sourceStartIndex }
             ?: playable.first()
         val queue = playable.map { (_, song) -> song }
-        val startIndex = queue.indexOfFirst { it.id == selectedPair.second.id }.coerceAtLeast(0)
+        val startIndex = playable.indexOfFirst { it.first == selectedPair.first }.coerceAtLeast(0)
         val origins = List(queue.size) { QUEUE_ORIGIN_BASE }
         val originalIndexes = playable.map { it.first }
 
@@ -239,7 +300,7 @@ object PlaybackCommands {
             startIndex = startIndex,
             startPositionMs = startPositionMs,
         )
-        player.prepare(resolveAudio = false)
+        player.preparePausedSavedQueue()
         player.pause()
         publishQueue(player)
     }
@@ -274,6 +335,11 @@ internal data class DesktopPlaybackStart(
     val onFailure: (AudioPlaybackFailure) -> Unit,
 )
 
+/** An explicit list position selects an occurrence only if it still matches the requested resource. */
+internal fun <T> resolveDesktopQueueIndex(items: List<T>, preferred: Int?, matches: (T) -> Boolean): Int =
+    preferred?.takeIf { it in items.indices && matches(items[it]) }
+        ?: items.indexOfFirst(matches).coerceAtLeast(0)
+
 private fun isDesktopSongDownloaded(song: SearchSong): Boolean {
     val id = song.providerTrack?.id
     if (id?.source == MusicSource.Local) {
@@ -300,12 +366,13 @@ class MeloXDesktopPlayer internal constructor(
     recommendationSource: DesktopAutoplaySource = DesktopAutoplaySource(),
     private val isOnline: () -> Boolean = MeloXNetworkAvailability::isOnline,
     private val isDownloaded: (SearchSong) -> Boolean = ::isDesktopSongDownloaded,
+    private val saveAnchoredPosition: ((Int,Long,String) -> Unit)? = null,
 ) {
     constructor() : this(null, { start ->
         AudioPlayer.play(start.request.uri, start.track, start.request.headers, start.positionMs,
             start.durationMs, playWhenReady = start.playWhenReady, onEnded = start.onEnded, onFailure = start.onFailure)
     }, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), Dispatchers.IO,
-        MeloXPlaybackQueueStore::save, MeloXPlaybackQueueStore::savePosition)
+        MeloXPlaybackQueueStore::save, { _,_ -> }, saveAnchoredPosition=MeloXPlaybackQueueStore::savePosition)
 
     var onFailure: ((Throwable) -> Unit)? = null
     var currentMediaItemIndex: Int = -1
@@ -388,6 +455,24 @@ class MeloXDesktopPlayer internal constructor(
     private val _repeatMode = MutableStateFlow(PlaybackCommands.REPEAT_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
 
+    private val personalizationEvents = kotlinx.coroutines.channels.Channel<melox.recommendation.LocalPlaybackSignal>(32)
+    private val personalizationSignals = melox.recommendation.LocalPlaybackSignalWindow { personalizationEvents.trySend(it) }
+
+    private fun observeLocalPersonalization(skip: Boolean = false) {
+        val consent = melox.recommendation.LocalRecommendationStore.playbackConsent()
+        val entry = items.getOrNull(currentMediaItemIndex)
+        if (consent == null || entry == null || deferredRestore || playingEntryId != entry.entryId) {
+            personalizationSignals.sample(null, null, null, 0L, 0L, false)
+            return
+        }
+        val selected = AudioPlayer.currentTrack.value
+        val owns = selected != null && classicQueueIndex(listOf(entry.song), 0, selected) == 0
+        val actual = selected.takeIf { owns }
+        if (skip) personalizationSignals.skip(consent, entry.entryId, actual)
+        else personalizationSignals.sample(consent, entry.entryId, actual, AudioPlayer.getCurrentPositionMs(),
+            AudioPlayer.getDurationMs(), AudioPlayer.state.value.isPlaying)
+    }
+
     private val _shuffleEnabled = MutableStateFlow(MeloXPlaybackModePreferences.shuffle())
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
@@ -396,22 +481,32 @@ class MeloXDesktopPlayer internal constructor(
 
     init {
         AudioPlayer.setVolume(volume)
+        scope.launch(Dispatchers.IO) {
+            for (signal in personalizationEvents) {
+                runCatching { melox.recommendation.LocalRecommendationStore.recordLocalPlayback(signal) }
+            }
+        }
         positionJob = scope.launch {
             while (isActive) {
                 delay(2_000)
                 if (PlaybackCommands.playerController() == this@MeloXDesktopPlayer && items.isNotEmpty()) {
-                    if (AudioPlayer.currentTrack.value != null) {
-                        currentPosition = AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
+                    val entry=items.getOrNull(currentMediaItemIndex)
+                    if(entry!=null && sampleOwnedClock()) {
+                        val save=saveAnchoredPosition
+                        if(save!=null) save(currentMediaItemIndex,currentPosition,entry.entryId)
+                        else savePosition(currentMediaItemIndex,currentPosition)
+                        MeloXLastPlaybackStore.savePosition(currentPosition)
                     }
-                    savePosition(currentMediaItemIndex, currentPosition)
-                    MeloXLastPlaybackStore.savePosition(currentPosition)
                 }
             }
         }
         maintenanceJob = scope.launch {
             while (isActive) {
                 delay(1_000)
-                if (PlaybackCommands.playerController() == this@MeloXDesktopPlayer) maintainAutoMix()
+                if (PlaybackCommands.playerController() == this@MeloXDesktopPlayer) {
+                    observeLocalPersonalization()
+                    maintainAutoMix()
+                }
                 if (currentMediaItemIndex == items.lastIndex && items.isNotEmpty()) {
                     val duration = AudioPlayer.getDurationMs()
                     val preloadMs = if (MeloXPlaybackModeRuntime.autoMixEnabled) {
@@ -423,13 +518,17 @@ class MeloXDesktopPlayer internal constructor(
         }
     }
 
-    internal fun persistSnapshot() {
-        // A queue can be installed before prepare; don't overwrite its restored position.
-        val entry = items.getOrNull(currentMediaItemIndex)
-        val selected = AudioPlayer.currentTrack.value
-        if (entry != null && selected != null && classicQueueIndex(listOf(entry.song), 0, selected) == 0) {
-            currentPosition = AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
-        }
+    private fun sampleOwnedClock(): Boolean {
+        val entry=items.getOrNull(currentMediaItemIndex) ?: return false
+        val selected=AudioPlayer.currentTrack.value ?: return false
+        if(deferredRestore || playingEntryId!=entry.entryId || classicQueueIndex(listOf(entry.song),0,selected)!=0) return false
+        currentPosition=AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
+        return true
+    }
+
+    /** Immediately preserve explicit seek and paused/restored positions, not the previous decoder's clock. */
+    internal fun persistSnapshot(sampleClock:Boolean=true) {
+        if(sampleClock) sampleOwnedClock()
         saveSnapshot(this)
     }
 
@@ -447,7 +546,18 @@ class MeloXDesktopPlayer internal constructor(
         startPositionMs: Long,
         origins: List<String>,
         originalIndexes: List<Int>,
+    ) = setMediaItems(items, startIndex, startPositionMs, origins, originalIndexes, emptyList())
+
+    internal fun setMediaItems(
+        items: List<SearchSong>,
+        startIndex: Int,
+        startPositionMs: Long,
+        origins: List<String>,
+        originalIndexes: List<Int>,
+        playlistOccurrences: List<PlaylistTrackOccurrence?>,
     ) {
+        val occurrences = vettedLocalPlaylistOccurrences(items, playlistOccurrences)
+        maySkipOnSavedOfflinePlay = false
         generation += 1
         resolveJob?.cancel()
         cancelMix(); smartJob?.cancel(); smartQueue.reset()
@@ -462,6 +572,7 @@ class MeloXDesktopPlayer internal constructor(
                     origin = origins.getOrElse(index) { PlaybackCommands.QUEUE_ORIGIN_BASE },
                     originalIndex = originalIndexes.getOrElse(index) { index },
                     entryId = UUID.randomUUID().toString(),
+                    playlistOccurrence = occurrences.getOrNull(index),
                 ),
             )
         }
@@ -506,12 +617,15 @@ class MeloXDesktopPlayer internal constructor(
     }
 
     internal fun restore(items: List<QueueEntry>, startIndex: Int, startPositionMs: Long) {
+        maySkipOnSavedOfflinePlay = false
         generation += 1
         resolveJob?.cancel()
         cancelMix(); smartJob?.cancel(); smartQueue.reset()
         autoplay.cancel()
         resetFailureRecovery()
         awaitingAutoplay = false
+        playingEntryId=null
+        currentResolved=null
         this.items.clear()
         this.items.addAll(items)
         mediaItemCount = this.items.size
@@ -530,8 +644,17 @@ class MeloXDesktopPlayer internal constructor(
     }
 
     private var deferredRestore = false
+    // Deferred decoding is also used for a fresh collaborative queue. Only the
+    // explicitly restored on-disk queue may skip unavailable entries on Play.
+    private var maySkipOnSavedOfflinePlay = false
+
+    internal fun preparePausedSavedQueue() {
+        prepare(resolveAudio = false)
+        maySkipOnSavedOfflinePlay = deferredRestore && currentMediaItemIndex in items.indices
+    }
 
     fun prepare(resolveAudio: Boolean = true) {
+        maySkipOnSavedOfflinePlay = false
         val entry = items.getOrNull(currentMediaItemIndex) ?: return
         val token = ++generation
         resolveJob?.cancel()
@@ -568,7 +691,7 @@ class MeloXDesktopPlayer internal constructor(
             val startAt = pendingSeekMs
             startPlayback(DesktopPlaybackStart(resolved, track, startAt, song.durationMs, playWhenReady,
                 onEnded = { onNaturalEnd(token, eventEntryId(entry), actionRevision) },
-                onFailure = { onAudioFailure(token, eventEntryId(entry), it) }))
+                onFailure = { onAudioFailure(token, eventEntryId(entry), actionRevision, it) }))
             pendingSeekMs = 0L
             currentPosition = startAt
             if (MeloXPlaybackModeRuntime.smartQueueEnabled) analyzeSmartCandidates(entry, resolved)
@@ -608,7 +731,11 @@ class MeloXDesktopPlayer internal constructor(
             MeloXAutoMixTransitionRuntime.status("waiting", "AutoMix 将从下一首开始使用双解码输出")
             return
         }
-        val settings = MeloXAutoMixSettings.read()
+        // Preserve the persisted model/default elsewhere, but only a saved true
+        // authorizes an opening trim for this transition.
+        val settings = MeloXAutoMixSettings.read().copy(
+            skipQuietOpening = MeloXPlaybackModePreferences.skipQuietOpeningExplicitlyEnabled(),
+        )
         val duration = AudioPlayer.getDurationMs()
         if (duration <= 0 || duration - AudioPlayer.getCurrentPositionMs() > settings.preloadLeadMs) return
         val resolvedSource = currentResolved ?: return
@@ -630,7 +757,12 @@ class MeloXDesktopPlayer internal constructor(
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
                 } else null
-                val smart = analyses?.let { MeloXAutoMixTransitionScorer.plan(settings, it.first, it.second) }
+                val smart = analyses?.let { (outgoingFeatures, incomingFeatures) ->
+                    val firstLine = if (settings.skipQuietOpening && incomingFeatures.continuousZeroOpeningMs > 0)
+                        MeloXAutoMixIntro.firstProtectedLineMs(trackFor(target.song), incomingRequest.uri, incomingFeatures.openingFileStamp)
+                    else 0L
+                    MeloXAutoMixTransitionScorer.plan(settings, outgoingFeatures, incomingFeatures, firstLine)
+                }
                 val fallback = MeloXAutoMixPlanner.plan(settings.copy(mode = if (settings.mode == MeloXAutoMixMode.Fixed) MeloXAutoMixMode.Fixed else MeloXAutoMixMode.Smart), duration)
                 val selectedPlan = smart ?: fallback.copy(outgoingStartMs = (duration - fallback.durationMs - fallback.outgoingEndOffsetMs).coerceAtLeast(0))
                 if (!selectedPlan.performsTransition) { MeloXAutoMixTransitionRuntime.cancel("分析未满足阈值，正常播放"); return@launch }
@@ -732,8 +864,27 @@ class MeloXDesktopPlayer internal constructor(
 
     fun play() {
         if (melox.lan.MeloXLanRuntime.forwardGuestControl("play")) return
+        // Opening a saved queue never advances it. An explicit offline Play can
+        // continue at the next usable local occurrence, in existing queue order.
+        // That candidate still uses normal playback resolution and authorization.
+        val restoredEntry = items.getOrNull(currentMediaItemIndex)?.takeIf { maySkipOnSavedOfflinePlay && deferredRestore && !isOnline() }
+        val offlineTarget = if (restoredEntry != null && !isDownloaded(restoredEntry.song)) {
+            nextDownloadedIndex() ?: run {
+                val failure = IOException("离线状态下没有可播放的已下载歌曲")
+                AudioPlayer.reportFailure(failure)
+                persistSnapshot(sampleClock = false)
+                onFailure?.invoke(failure)
+                return
+            }
+        } else null
+        if (!playWhenReady) actionRevision += 1
         playWhenReady = true
+        if (offlineTarget != null) selectIndex(offlineTarget, automatic = false)
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Play)
+        if (offlineTarget != null) {
+            persistSnapshot()
+            return
+        }
         if (deferredRestore) {
             prepare()
             persistSnapshot()
@@ -758,10 +909,31 @@ class MeloXDesktopPlayer internal constructor(
         actionRevision += 1
         playWhenReady = false
         awaitingAutoplay = false
-        currentPosition = AudioPlayer.getCurrentPositionMs()
+        sampleOwnedClock()
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Pause)
         AudioPlayer.pause()
         cancelMix()
+        persistSnapshot()
+    }
+
+    /** Stop decoding without clearing the queue; a subsequent play resolves the selected item again. */
+    fun stop() {
+        if (melox.lan.MeloXLanRuntime.forwardGuestControl("pause")) return
+        actionRevision += 1
+        sampleOwnedClock()
+        pendingSeekMs = currentPosition
+        playWhenReady = false
+        generation += 1
+        resolveJob?.cancel()
+        cancelMix(); smartJob?.cancel(); smartQueue.reset()
+        autoplay.cancel()
+        resetFailureRecovery()
+        awaitingAutoplay = false
+        currentResolved = null
+        playingEntryId = null
+        if (items.getOrNull(currentMediaItemIndex) != null) prepare(resolveAudio = false)
+        else if (PlaybackCommands.playerController() == this) AudioPlayer.stop()
+        MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Pause)
         persistSnapshot()
     }
 
@@ -771,6 +943,8 @@ class MeloXDesktopPlayer internal constructor(
 
     fun release() {
         val active = PlaybackCommands.playerController() == this
+        if (active) melox.recommendation.LocalRecommendationStore.fencePlaybackCallbacks()
+        personalizationEvents.cancel()
         if (active) persistSnapshot()
         generation += 1
         resolveJob?.cancel()
@@ -816,6 +990,7 @@ class MeloXDesktopPlayer internal constructor(
             _repeatMode.value == PlaybackCommands.REPEAT_ALL -> 0
             else -> return
         }
+        observeLocalPersonalization(skip = true)
         val incomingPosition = AudioPlayer.incomingMixPosition()
         // Install the heard position before prepare can resolve/start the new
         // track. A second seek after selection races fast/inline resolution,
@@ -852,7 +1027,7 @@ class MeloXDesktopPlayer internal constructor(
         pendingSeekMs = target
         AudioPlayer.seekTo(target)
         MeloXPlaybackEvents.publish(this, MeloXPlaybackEvents.Kind.Seek)
-        persistSnapshot()
+        persistSnapshot(sampleClock=false)
     }
 
     fun seekToIndex(index: Int, startPositionMs: Long = 0L) {
@@ -966,10 +1141,17 @@ class MeloXDesktopPlayer internal constructor(
         token == generation && PlaybackCommands.playerController() == this &&
             items.getOrNull(currentMediaItemIndex)?.entryId == entryId
 
-    /** The pinned service skips media errors, preferring downloaded entries offline. */
-    private fun onAudioFailure(token: Int, entryId: String, failure: AudioPlaybackFailure) {
+    /** Only the current, still-requested playback may advance or retry after a decoder failure. */
+    private fun onAudioFailure(token: Int, entryId: String, action: Int, failure: AudioPlaybackFailure) {
         scope.launch {
-            if (!ownsEvent(token, entryId)) return@launch
+            if (!ownsEvent(token, entryId) || action != actionRevision) return@launch
+            if (!playWhenReady) {
+                // Report the stopped decoder so explicit Play can reopen the same occurrence
+                // at the paused position. Never run automatic recovery while the user is paused.
+                AudioPlayer.reportFailure(failure)
+                persistSnapshot(sampleClock = false)
+                return@launch
+            }
             logError("MeloXPlayback", "decoder failed (${failure.kind}): ${melox.diagnostics.MeloXProcessLogs.describe(failure)}")
             currentPosition = AudioPlayer.getCurrentPositionMs().coerceAtLeast(0L)
             if (failure.kind == AudioFailureKind.Content) {
@@ -981,7 +1163,6 @@ class MeloXDesktopPlayer internal constructor(
                     else -> null
                 }
                 if (next != null && items[next].entryId !in failedEntries) {
-                    playWhenReady = true
                     selectIndex(next, automatic = true)
                     return@launch
                 }

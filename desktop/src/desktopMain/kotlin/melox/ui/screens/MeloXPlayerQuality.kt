@@ -48,20 +48,27 @@ private data class ActiveQuality(
     val title: String,
     val downloaded: Boolean,
     val fallbackSource: MusicSource?,
+    val confirmed: Boolean,
+    val bitrate: Int?,
+    val format: String?,
 )
 
 private fun activeQuality(track: MusicTrack): ActiveQuality {
     val neteaseId = track.id.takeIf { it.source == MusicSource.Netease }?.value?.toLongOrNull()
     val downloaded = neteaseId?.let(MeloXDownloadStore.instance()::downloadedQuality)
     val providerActual = ProviderPlaybackQualityRuntime.actualFor(track.id)
-    val actual = downloaded ?: if (track.id.source == MusicSource.Netease) {
-        MusicQualityRuntime.actualFor(neteaseId) ?: MusicQualityRuntime.selected
-    } else if (track.id.source == MusicSource.Jellyfin) providerActual?.toMusicQuality()
-        else providerActual?.toMusicQuality() ?: MusicQualityRuntime.selected
-    val title = if (actual == null) "服务器音质"
-        else if (downloaded != null || track.id.source == MusicSource.Netease) actual.title
-        else providerActual?.sceneTitle() ?: actual.title
-    return ActiveQuality(actual, title, downloaded != null, CrossProviderPlaybackRuntime.sourceFor(neteaseId))
+    val negotiated = MusicQualityRuntime.actualFor(neteaseId)
+    val confirmed = downloaded != null || negotiated != null || providerActual != null
+    val actual = if (!confirmed && track.id.source == MusicSource.Jellyfin) null
+        else resolveDisplayedQuality(downloaded, negotiated, providerActual, MusicQualityRuntime.selected)
+    val title = when {
+        actual == null -> "服务器音质"
+        !confirmed -> "首选：${actual.title}"
+        downloaded != null || negotiated != null -> actual.title
+        else -> providerActual?.sceneTitle() ?: actual.title
+    }
+    return ActiveQuality(actual, title, downloaded != null, CrossProviderPlaybackRuntime.sourceFor(neteaseId),
+        confirmed, MusicQualityRuntime.bitrateFor(neteaseId), MusicQualityRuntime.formatFor(neteaseId))
 }
 
 @Composable
@@ -121,17 +128,19 @@ internal fun MeloXPlayerQualityOverlay(
         track.id.source != MusicSource.Netease -> "${track.id.source.displayName} 音源"
         else -> "当前播放"
     }
-    val resource = quality.actual?.let(availability::resourceFor)
-    val details = if (quality.actual == null) "由服务器选择 · 尚未测得音频参数"
-        else if (quality.downloaded) "本地文件 · 参数以下载音频为准" else buildList {
-        resource?.bitrate?.let { add("${it / 1000} kbps") }
-        resource?.sampleRate?.let { add("${it / 1_000.0} kHz") }
-        if (quality.actual in listOf(MusicQuality.HighDefinitionSurround, MusicQuality.ImmersiveSurround)) add("5.1 声道")
-        else if (track.id.source == MusicSource.Netease) add("2 声道")
-    }.joinToString(" · ").ifBlank { "${track.id.source.displayName} 未提供音频参数" }
+    val resource = if (quality.confirmed && quality.fallbackSource == null) quality.actual?.let(availability::resourceFor) else null
+    val details = when {
+        quality.downloaded -> "本地文件 · 参数以下载音频为准"
+        !quality.confirmed -> "尚未收到实际音质或音频参数"
+        else -> buildList {
+            (quality.bitrate ?: resource?.bitrate)?.let { add("${it / 1000} kbps") }
+            quality.format?.let { add(it.uppercase(java.util.Locale.ROOT)) }
+            resource?.sampleRate?.let { add("${it / 1_000.0} kHz（音源标注）") }
+        }.joinToString(" · ").ifBlank { "${track.id.source.displayName} 未提供音频参数" }
+    }
     MeloXInlinePlayerDialog(visible, onDismiss, "quality-dialog") {
         Text("音质", style = MaterialTheme.typography.titleLarge)
-        Text("当前音质：${quality.actual?.title ?: "由服务器选择"}", Modifier.padding(top = 9.dp), color = foreground.copy(alpha = .68f), fontSize = 14.sp)
+        Text(if (quality.confirmed) "当前音质：${quality.title}" else quality.title, Modifier.padding(top = 9.dp), color = foreground.copy(alpha = .68f), fontSize = 14.sp)
         Text(details, Modifier.padding(top = 4.dp), color = foreground.copy(alpha = .68f), fontSize = 14.sp)
         Text(sourceLabel, Modifier.padding(top = 4.dp), color = foreground.copy(alpha = .54f), fontSize = 12.sp)
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -226,6 +235,7 @@ private fun SongAudioAvailability.resourceFor(quality: MusicQuality): SongAudioR
     MusicQuality.HighDefinitionSurround -> highDefinitionSurround
     MusicQuality.ImmersiveSurround -> immersiveSurround
     MusicQuality.UltraClearMaster -> ultraClearMaster
+    MusicQuality.Dolby -> dolby
 }
 
 private fun AudioQualityTier.toMusicQuality(): MusicQuality = when (this) {

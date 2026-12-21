@@ -1,5 +1,14 @@
 package melox.ui.desktop
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import melox.library.PlaylistLocation
+import melox.library.playlistTrackIdentity
+import melox.library.playlistTrackListIndex
+import melox.music.model.MusicResourceId
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -22,6 +31,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import melox.ui.navigation.profilePlaylistBackTarget
+import melox.ui.navigation.profilePlaylistSearchFocusListener
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -47,7 +58,7 @@ import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.glass.MeloXGlassTextField
-import melox.ui.screens.MeloXArtworkImage
+import melox.ui.screens.MeloXBrowseArtworkImage
 import melox.ui.theme.MeloXDesktopDisplayFontFamily
 import melox.ui.theme.MeloXDesktopSubtitleFontFamily
 import melox.ui.theme.MeloXDesktopTextFontFamily
@@ -55,6 +66,10 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import melox.ui.navigation.MeloXPointerMode
 
 /** DesktopRouteView / DesktopTrackRow at a41ea0e. Native toolbar is a fixed Windows adapter. */
+// Scoped to the one playlist caller; other collection entry points keep their existing callback.
+internal val LocalDesktopCollectionIndexedSong =
+    androidx.compose.runtime.compositionLocalOf<((SearchSong, Int) -> Unit)?> { null }
+
 @Composable
 internal fun MeloXDesktopCollectionDetail(
     kind: String,
@@ -87,11 +102,67 @@ internal fun MeloXDesktopCollectionDetail(
     status: String? = null,
     extraContent: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     tag: String,
+    playlistLocation: DesktopPlaylistLocation? = null,
+    collectionActions: (@Composable androidx.compose.foundation.layout.ColumnScope.(() -> Unit) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val onIndexedSong = LocalDesktopCollectionIndexedSong.current
     var searchOpen by remember(tag) { mutableStateOf(false) }
     var downloadMenu by remember(tag) { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val locator = playlistLocation?.takeIf { !groupsByDisc && extraContent == null }
+    val locationScope = rememberCoroutineScope()
+    var locationRequest by remember(locator?.playlistIdentity) { mutableStateOf<PlaylistLocationRequest?>(null) }
+    var locationMessage by remember(locator?.playlistIdentity, locator?.currentTrack, locator?.activeOccurrence) { mutableStateOf<String?>(null) }
+    fun locate() {
+        if (locator == null || loading || error != null) return
+        locationMessage = null
+        locationRequest = null
+        val result = locator.resolve(songs)
+        val request = locator.currentTrack?.let { PlaylistLocationRequest(locator.playlistIdentity, it, locator.activeOccurrence) }
+        when (result) {
+            PlaylistLocation.NoTrack -> locationMessage = "ui.desktop.playlist.locate.no_current"
+            PlaylistLocation.OutsideList -> locationMessage = "ui.desktop.playlist.locate.outside"
+            PlaylistLocation.ExactOccurrenceUnavailable -> locationMessage = "occurrence-unavailable"
+            PlaylistLocation.HiddenByFilter -> {
+                locationRequest = request
+                locator.clearFilter()
+            }
+            is PlaylistLocation.VisibleRow -> locationRequest = request
+        }
+    }
+    fun scrollTop() {
+        locationRequest = null
+        locationMessage = null
+        if (listState.layoutInfo.totalItemsCount > 0) locationScope.launch { listState.scrollToItem(0) }
+    }
+    LaunchedEffect(locationRequest, locator?.currentTrack, locator?.activeOccurrence, locator?.playlistIdentity,
+        locator?.allOccurrences, locator?.visibleOccurrences, songs, loading, error, status) {
+        val target = locationRequest ?: return@LaunchedEffect
+        if (locator == null || target.track != locator.currentTrack || target.occurrence != locator.activeOccurrence ||
+            target.playlistIdentity != locator.playlistIdentity || error != null) {
+            locationRequest = null
+            return@LaunchedEffect
+        }
+        if (loading) return@LaunchedEffect
+        val found = locator.resolve(songs)
+        if (found is PlaylistLocation.VisibleRow) {
+            val row = playlistTrackListIndex(found.rowIndex, status != null)
+            // A filter change replaces the dataset. Request the row on the next
+            // measure so LazyColumn's old visible-key anchor cannot undo the jump.
+            withFrameNanos { }
+            listState.requestScrollToItem(row)
+            val measured = withTimeoutOrNull(1_800L) {
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == row } }.first { it }
+            }
+            if (measured == null && listState.layoutInfo.totalItemsCount > row) listState.scrollToItem(row)
+            locationRequest = null
+        } else if (found != PlaylistLocation.HiddenByFilter) {
+            locationMessage = if (found == PlaylistLocation.ExactOccurrenceUnavailable)
+                "occurrence-unavailable" else "ui.desktop.playlist.locate.outside"
+            locationRequest = null
+        }
+    }
     // Do not merge Material bodyLarge's 24sp line height into 11–13.5pt SF text.
     CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = MeloXDesktopTextFontFamily, color = colors.onSurface)) {
         Column(Modifier.fillMaxSize().background(colors.background).testTag(tag)) {
@@ -100,20 +171,41 @@ internal fun MeloXDesktopCollectionDetail(
                 Box(Modifier.clip(CircleShape).background(colors.onSurface.copy(alpha = .025f)).border(.75.dp, colors.onSurface.copy(alpha = .12f), CircleShape)) {
                     DesktopCollectionIconButton(MeloXSymbol.ChevronLeft, "desktop-collection-back", desktopString("ui.common.back"), onBack, size = 36)
                 }
-                Text(title, Modifier.weight(1f).padding(start = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val titleArea = Modifier.weight(1f).padding(start = 8.dp)
+                val locateLabel = if (locator != null) desktopString("ui.desktop.playlist.locate") else ""
+                Box(if (locator == null) titleArea else titleArea.fillMaxHeight()
+                    .testTag("desktop-playlist-locate-header").playlistTitleGestures(onLocate = { locate() }, onTop = { scrollTop() })
+                    .semantics {
+                        customActions = listOf(
+                            CustomAccessibilityAction(locateLabel) { locate(); true },
+                            CustomAccessibilityAction(desktopString("ui.desktop.playlist.scroll_top")) { scrollTop(); true },
+                        )
+                    }, contentAlignment = Alignment.CenterStart) {
+                    Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (locator != null) {
+                    DesktopCollectionIconButton(MeloXSymbol.Waveform, "desktop-playlist-locate", locateLabel, { locate() })
+                }
                 if (onFilterChange != null) {
                     if (searchOpen) MeloXGlassTextField(
                         value = filter, onValueChange = onFilterChange,
                         modifier = Modifier.width(240.dp).testTag("desktop-collection-search"),
                         placeholder = { Text(desktopString("ui.navigation.search"), fontSize = 13.sp) },
                         textStyle = TextStyle(fontFamily = MeloXDesktopTextFontFamily, fontSize = 13.sp, color = colors.onSurface),
+                        onFocusChanged = profilePlaylistSearchFocusListener(),
                     )
                     DesktopCollectionIconButton(MeloXSymbol.Search, "desktop-collection-search-toggle", desktopString("ui.navigation.search"), {
                         searchOpen = !searchOpen
                         if (!searchOpen) onFilterChange("")
                     })
                 }
+            }
+            locationMessage?.let { key ->
+                val message = if (key == "occurrence-unavailable")
+                    playlistOccurrenceUnavailableText(melox.settings.MeloXAppLanguage.locale) else desktopString(key)
+                Text(message, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("desktop-playlist-locate-message"), color = colors.onSurfaceVariant, fontSize = 12.sp)
             }
             when {
                 loading -> Box(Modifier.fillMaxSize().testTag("desktop-collection-loading"), contentAlignment = Alignment.Center) {
@@ -137,15 +229,16 @@ internal fun MeloXDesktopCollectionDetail(
                             Box(Modifier.weight(1f)) {
                             DesktopCollectionDetails(kind, title, subtitle, metadata, description, hasSongs,
                                 onPlayAll, onShuffle, isFavorite, favoriteEnabled, onFavorite,
-                                if (onDownload == null) null else {
+                                if (onDownload == null && collectionActions == null) null else {
                                     {
                                         Box {
                                             DesktopCollectionIconButton(MeloXSymbol.Ellipsis, "desktop-collection-actions", desktopString("ui.common.more"), { downloadMenu = true }, size = 22)
                                             DropdownMenu(downloadMenu, { downloadMenu = false }) {
-                                                DropdownMenuItem(text = { Text(desktopString("ui.desktop.collection.download_all")) },
+                                                if (onDownload != null) DropdownMenuItem(text = { Text(desktopString("ui.desktop.collection.download_all")) },
                                                     enabled = hasSongs, leadingIcon = { MeloXSymbolIcon(MeloXSymbol.Download, size = 13) },
                                                     modifier = Modifier.testTag("desktop-collection-download"),
                                                     onClick = { downloadMenu = false; onDownload() })
+                                                collectionActions?.invoke(this) { downloadMenu = false }
                                             }
                                         }
                                     }
@@ -173,9 +266,21 @@ internal fun MeloXDesktopCollectionDetail(
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface.copy(alpha = .5f))
                         }
                         val offset = indexOffset
-                        itemsIndexed(group, key = { _, song -> song.providerTrack?.id?.toString() ?: song.id.toString() }) { index, song ->
+                        itemsIndexed(group, key = { index, song -> "${song.providerTrack?.id ?: song.id}:${offset + index}" }) { index, song ->
+                            val current = when {
+                                locator == null -> playingId == song.id
+                                locator.localPlaylistIdentity != null -> {
+                                    val rowOccurrence = locator.visibleOccurrences.getOrNull(offset + index)
+                                    if (locator.activeOccurrence != null) melox.library.matchesPlaylistOccurrence(locator.activeOccurrence, rowOccurrence)
+                                    else rowOccurrence?.matchingCount == 1 && rowOccurrence.track == locator.currentTrack
+                                }
+                                else -> locator.currentTrack != null && song.playlistTrackIdentity() == locator.currentTrack
+                            }
                             DesktopCollectionTrackRow(if (groupsByDisc) song.trackNumber ?: (offset + index + 1) else offset + index + 1,
-                                song, playingId == song.id, isPlaying, showsAlbumColumn, { onSong(song) }, onMore?.let { action -> { anchor -> onMenuAnchor(anchor); action(song) } })
+                                song, current,
+                                isPlaying, showsAlbumColumn,
+                                { if (onIndexedSong != null) onIndexedSong(song, offset + index) else onSong(song) },
+                                onMore?.let { action -> { anchor -> onMenuAnchor(anchor); action(song) } })
                             Spacer(Modifier.height(1.dp))
                         }
                         indexOffset += group.size
@@ -193,7 +298,7 @@ private fun DesktopCollectionArtwork(url: String?, title: String) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val scale by animateFloatAsState(if (hovered) 1.012f else 1f, tween(if (MeloXSettingsRuntime.reduceMotion) 0 else 250), label = "collection-artwork-hover")
-    MeloXArtworkImage(url, MaterialTheme.colorScheme.surfaceVariant,
+    MeloXBrowseArtworkImage(url, MaterialTheme.colorScheme.surfaceVariant,
         Modifier.size(278.dp).testTag("desktop-collection-artwork").hoverable(interaction).graphicsLayer {
             scaleX = scale; scaleY = scale
             shadowElevation = (if (hovered) 22.dp else 18.dp).toPx()
@@ -292,7 +397,7 @@ internal fun DesktopCollectionTrackRow(index: Int, song: SearchSong, current: Bo
                 size = 12, weight = FontWeight.SemiBold, color = if (current) Color.Red else colors.onSurface)
             else Text(index.toString(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface.copy(alpha = .5f))
         }
-        if (showsArtwork) MeloXArtworkImage(song.artworkUrl, colors.surfaceVariant, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)))
+        if (showsArtwork) MeloXBrowseArtworkImage(song.artworkUrl, colors.surfaceVariant, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(song.name, fontSize = 13.5.sp, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (current) Color.Red else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -300,7 +405,9 @@ internal fun DesktopCollectionTrackRow(index: Int, song: SearchSong, current: Bo
         }
         if (showsAlbumColumn && !showsArtwork) Text(song.album, Modifier.width(180.dp), fontSize = 12.sp, color = colors.onSurface.copy(alpha = .5f),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(desktopDuration(song.durationMs), Modifier.width(42.dp), fontSize = 12.sp, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+        val trackId = song.providerTrack?.id
+        val isLocal = trackId != null && trackId == melox.music.model.MusicResourceId(melox.music.model.MusicSource.Local, trackId.value)
+        Text(if (isLocal && song.durationMs <= 0) "—" else desktopDuration(song.durationMs), Modifier.width(42.dp), fontSize = 12.sp, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             textAlign = androidx.compose.ui.text.style.TextAlign.End, color = colors.onSurface.copy(alpha = .5f))
         Box(Modifier.alpha(if (hovered || current || MeloXPointerMode.touch) 1f else .16f)
             .onGloballyPositioned { val bounds = it.boundsInWindow(); menuAnchor = IntOffset(bounds.right.toInt(), bounds.bottom.toInt()) }) {
@@ -313,6 +420,7 @@ internal fun DesktopCollectionTrackRow(index: Int, song: SearchSong, current: Bo
 @Composable
 private fun DesktopCollectionIconButton(symbol: MeloXSymbol, tag: String, label: String, onClick: () -> Unit, size: Int = 34) {
     Box(Modifier.size(size.dp).clip(CircleShape).testTag(tag).semantics { contentDescription = label }
+        .then(if (tag == "desktop-collection-back") Modifier.profilePlaylistBackTarget() else Modifier)
         .clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         MeloXSymbolIcon(symbol, size = 13, color = MaterialTheme.colorScheme.onSurface)
     }

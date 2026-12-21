@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import melox.lyrics.LrcLibLyricsClient
 import melox.lyrics.LyricsDocument
+import melox.music.migration.PlaylistTransferSnapshot
+import melox.music.migration.PlaylistTransferSnapshotCapability
 import melox.music.model.*
 import melox.music.provider.*
 import okhttp3.OkHttpClient
@@ -27,7 +29,7 @@ class YouTubeMusicProvider(
 ) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability,
     DownloadCapability, FavoriteCapability, UserLibraryCapability, PlaylistCapability, PlaylistWriteCapability,
     AlbumCapability, ArtistCapability, HomeFeedCapability, LyricsCapability, RankingCapability,
-    LibraryCollectionCapability, PlaylistSyncCapability {
+    LibraryCollectionCapability, PlaylistSyncCapability, PlaylistTransferSnapshotCapability {
     val session: YouTubeSession get() = YouTubeSessionStore.read()
     private val lyricsClient = LrcLibLyricsClient(httpClient)
     init { YouTubeSessionStore.apply() }
@@ -118,13 +120,17 @@ class YouTubeMusicProvider(
         YouTube.moveSongPlaylist(playlist.id.value, setVideoId, successor?.setVideoId).getOrThrow()
     }
 
-    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail = withContext(Dispatchers.IO) {
+    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail =
+        transferPlaylistSnapshot(playlist).detail
+
+    override suspend fun transferPlaylistSnapshot(playlist: MusicPlaylistSummary): PlaylistTransferSnapshot = withContext(Dispatchers.IO) {
         require(playlist.id.source == source)
         YouTubeSessionStore.apply()
         val result = YouTube.playlist(playlist.id.value).getOrThrow()
         val tracks = result.songs.map { it.toMusicTrack() }
-        MusicPlaylistDetail(playlist.copy(title = result.playlist.title, artworkUrl = result.playlist.thumbnail,
+        val detail = MusicPlaylistDetail(playlist.copy(title = result.playlist.title, artworkUrl = result.playlist.thumbnail,
             creatorName = result.playlist.author?.name), tracks, tracks.size.toLong())
+        PlaylistTransferSnapshot(detail, reportsUnreadMembers = result.songsContinuation != null || result.continuation != null)
     }
     override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail = withContext(Dispatchers.IO) {
         require(album.id.source == source)

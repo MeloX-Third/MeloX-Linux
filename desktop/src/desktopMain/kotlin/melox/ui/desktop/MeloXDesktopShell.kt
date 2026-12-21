@@ -98,6 +98,7 @@ internal fun MeloXInterfaceLayout(
     backdrop: MeloXLayerBackdrop,
     modifier: Modifier = Modifier,
     collectionOverlay: @Composable () -> Unit = {},
+    rootTabs: List<AppTab> = MeloXContentLayout.visibleTabs(source).map(AppTab::valueOf),
     content: @Composable () -> Unit,
 ) {
     val desktop = MeloXSettingsRuntime.desktopLayoutEnabled
@@ -111,7 +112,7 @@ internal fun MeloXInterfaceLayout(
     val duration = if (MeloXSettingsRuntime.reduceMotion) 0 else 280
     Row(Modifier.fillMaxSize().testTag(if (desktop) "interface-desktop" else "interface-current")) {
         if (desktop) CompositionLocalProvider(LocalMeloXLayerBackdrop provides backdrop) {
-            DesktopSidebar(selectedTab, source, libraryPage, onSelect, account) { accountSheet = true }
+            DesktopSidebar(selectedTab, source, libraryPage, rootTabs, onSelect, account) { accountSheet = true }
         }
         key("retained-page") {
             Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
@@ -159,7 +160,7 @@ internal fun MeloXInterfaceLayout(
 }
 
 @Composable
-private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage: String?,
+private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage: String?, rootTabs: List<AppTab>,
     onSelect: (AppTab, String?) -> Unit, session: melox.account.NeteaseSessionStore, onAccount: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.zIndex(1f).padding(start = 8.dp, top = 8.dp + melox.ui.desktop.LocalMeloXCaptionInset.current, bottom = 8.dp).width(DesktopMetrics.Sidebar.dp).fillMaxHeight()
@@ -168,31 +169,41 @@ private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage
         Column(Modifier.weight(1f).desktopVerticalScroll().padding(horizontal = 9.dp, vertical = 38.dp)) {
             fun selected(tab: AppTab, page: String? = null) = tab == selectedTab && (page == null || libraryPage == page)
             DesktopNavigationRow("Search", "ui.navigation.search", MeloXSymbol.Search, selected(AppTab.Search)) { onSelect(AppTab.Search, null) }
-            val rootPages = MeloXContentLayout.visibleTabs(source)
-            if ("Home" in rootPages)
-                DesktopNavigationRow("Home", "ui.navigation.home", MeloXSymbol.Home, selected(AppTab.Home)) { onSelect(AppTab.Home, null) }
-            if ("Explore" in rootPages)
-                DesktopNavigationRow("Explore", "ui.navigation.explore", MeloXSymbol.SquareGrid, selected(AppTab.Explore)) { onSelect(AppTab.Explore, null) }
-            if (MeloXSettingsRuntime.podcastsEnabled && source == MusicSource.Netease)
-                DesktopNavigationRow("Radio", "ui.navigation.podcasts", MeloXSymbol.Podcast, selected(AppTab.Podcasts)) { onSelect(AppTab.Podcasts, null) }
-            Text(desktopString("ui.navigation.library"), Modifier.padding(top = 22.dp, start = 4.dp, bottom = 6.dp),
-                color = colors.onSurface.copy(alpha = .4f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            val pages = MeloXContentLayout.libraryPages(source)
-            for ((page, label, symbol) in listOf(
-                Triple("Songs", "ui.navigation.library.liked_songs", MeloXSymbol.Heart),
-                Triple("Playlists", "ui.navigation.library.liked_playlists", MeloXSymbol.Library),
-                Triple("Albums", "ui.navigation.library.liked_albums", MeloXSymbol.SquareStack),
-                Triple("Artists", "ui.library.artists.title", MeloXSymbol.MusicMic),
-                Triple("Podcasts", "ui.navigation.library.podcasts", MeloXSymbol.Mic),
-                Triple("Downloads", "ui.navigation.downloads", MeloXSymbol.Download),
-                Triple("Cloud", "ui.navigation.cloud", MeloXSymbol.ICloud),
-                Triple("History", "ui.navigation.library.history", MeloXSymbol.Clock),
-            )) {
-                val enabled = page in pages || (source == MusicSource.Netease && page in setOf("Albums", "Artists"))
-                // NetEase collections have native Desktop consumers; other sources
-                // remain capability-gated until their collection routes are connected.
-                if (enabled || page in setOf("Albums", "Artists"))
-                    DesktopNavigationRow(page, label, symbol, selected(AppTab.Library, page), enabled) { onSelect(AppTab.Library, page) }
+            for (entry in desktopSidebarRootEntries(rootTabs)) {
+                val symbol = when (entry.tab) {
+                    AppTab.Home -> MeloXSymbol.Home
+                    AppTab.Explore -> MeloXSymbol.SquareGrid
+                    AppTab.Library -> MeloXSymbol.Library
+                    AppTab.Podcasts -> MeloXSymbol.Podcast
+                    AppTab.Downloads -> MeloXSymbol.Download
+                    AppTab.Cloud -> MeloXSymbol.ICloud
+                    AppTab.Settings -> MeloXSymbol.Settings
+                    AppTab.Search -> MeloXSymbol.Search
+                }
+                val picked = selected(entry.tab) && (entry.tab != AppTab.Library || libraryPage == null)
+                DesktopNavigationRow(entry.rowId, entry.labelKey, symbol, picked) { onSelect(entry.tab, null) }
+            }
+            // A hidden Library root cannot accept subsidiary navigation; do not show dead links.
+            if (AppTab.Library in rootTabs) {
+                Text(desktopString("ui.navigation.library"), Modifier.padding(top = 22.dp, start = 4.dp, bottom = 6.dp),
+                    color = colors.onSurface.copy(alpha = .4f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                val pages = MeloXContentLayout.libraryPages(source)
+                for ((page, label, symbol) in listOf(
+                    Triple("Songs", "ui.navigation.library.liked_songs", MeloXSymbol.Heart),
+                    Triple("Playlists", "ui.navigation.library.liked_playlists", MeloXSymbol.Library),
+                    Triple("Albums", "ui.navigation.library.liked_albums", MeloXSymbol.SquareStack),
+                    Triple("Artists", "ui.library.artists.title", MeloXSymbol.MusicMic),
+                    Triple("Podcasts", "ui.navigation.library.podcasts", MeloXSymbol.Mic),
+                    Triple("Downloads", "ui.navigation.downloads", MeloXSymbol.Download),
+                    Triple("Cloud", "ui.navigation.cloud", MeloXSymbol.ICloud),
+                    Triple("History", "ui.navigation.library.history", MeloXSymbol.Clock),
+                )) {
+                    val enabled = page in pages || (source == MusicSource.Netease && page in setOf("Albums", "Artists"))
+                    // NetEase collections have native Desktop consumers; other sources
+                    // remain capability-gated until their collection routes are connected.
+                    if (enabled || page in setOf("Albums", "Artists"))
+                        DesktopNavigationRow(page, label, symbol, selected(AppTab.Library, page), enabled) { onSelect(AppTab.Library, page) }
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(.5.dp).background(colors.outlineVariant))
@@ -215,7 +226,8 @@ private fun DesktopSidebar(selectedTab: AppTab, source: MusicSource, libraryPage
 }
 
 @Composable
-private fun DesktopNavigationRow(id: String, key: String, symbol: MeloXSymbol, isSelected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun DesktopNavigationRow(id: String, key: String?, symbol: MeloXSymbol, isSelected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val title = key?.let(::desktopString) ?: desktopPlatformString("settings")
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .34f)
@@ -223,11 +235,11 @@ private fun DesktopNavigationRow(id: String, key: String, symbol: MeloXSymbol, i
         .background(if (isSelected) Color(0xFFDC0011) else if (hovered && enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = .06f) else Color.Transparent)
         .testTag("desktop-nav:$id").semantics {
             selected = isSelected
-            contentDescription = desktopString(key) + if (enabled) "" else ": " + desktopPlatformString("unavailable")
+            contentDescription = title + if (enabled) "" else ": " + desktopPlatformString("unavailable")
         }.hoverable(interaction).clickable(enabled = enabled, role = Role.Tab, onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MeloXSymbolIcon(symbol, size = 16, color = color, nativeGlyph = true)
-        Text(desktopString(key), color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -238,7 +250,8 @@ private fun DesktopBottomPlayer(inspector: DesktopInspector?, onInspector: (Desk
     val color = MaterialTheme.colorScheme.onSurface
     val player = PlaybackCommands.playerController()
     val volume by AudioPlayer.volumeLevel.collectAsState()
-    var volumeExpanded by remember { mutableStateOf(false) }
+    val showVolumeSlider = melox.settings.MeloXSettingsRuntime.showVolumeSlider
+    var volumeExpanded by remember(showVolumeSlider) { mutableStateOf(false) }
     var lanOpen by remember { mutableStateOf(false) }
     Row(Modifier.widthIn(max = DesktopMetrics.PlayerWidth.dp).fillMaxWidth().height(DesktopMetrics.PlayerHeight.dp)
         .testTag("desktop-bottom-player").shadow(14.dp, RoundedCornerShape(27.dp))
@@ -259,7 +272,7 @@ private fun DesktopBottomPlayer(inspector: DesktopInspector?, onInspector: (Desk
             DesktopSeekBar(Modifier.fillMaxWidth().height(8.dp), color)
         }
         Spacer(Modifier.width(9.dp))
-        if (volumeExpanded) {
+        if (showVolumeSlider && volumeExpanded) {
             MeloXLiquidSlider(volume, { player?.setVolume(it) }, valueRange = 0f..1f,
                 modifier = Modifier.width(100.dp).height(36.dp).testTag("desktop-volume-slider"), contentDescription = desktopString("ui.player.volume"))
         } else {
@@ -268,7 +281,9 @@ private fun DesktopBottomPlayer(inspector: DesktopInspector?, onInspector: (Desk
             DesktopIconButton(MeloXSymbol.ListBullet, "desktop-show-queue", desktopString("ui.desktop.commands.show_queue"),
                 if (inspector == DesktopInspector.Queue) Color.Red else color) { onInspector(DesktopInspector.Queue) }
         }
-        DesktopIconButton(MeloXSymbol.Volume, "desktop-volume", desktopString("ui.player.volume"), color) { volumeExpanded = !volumeExpanded }
+        if (showVolumeSlider) {
+            DesktopIconButton(MeloXSymbol.Volume, "desktop-volume", desktopString("ui.player.volume"), color) { volumeExpanded = !volumeExpanded }
+        }
         DesktopIconButton(MeloXSymbol.Cloud, "desktop-lan", "局域网播放", color) { lanOpen = true }
     }
     if (lanOpen) MeloXLanDialog(true) { lanOpen = false }
@@ -364,7 +379,8 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
     val color = if (prominent) Color.White else MaterialTheme.colorScheme.onSurface
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(queue.entryIds.getOrNull(queue.index)) {
-        list.scrollToItem(if (queue.index >= 0) queue.index + 2 else 0)
+        // The History header is item zero. Keep the current track, not the Upcoming header, in view.
+        list.scrollToItem(if (queue.index >= 0) queue.index + 1 else 0)
     }
     CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides androidx.compose.ui.text.TextStyle(
         fontFamily = melox.ui.theme.MeloXDesktopTextFontFamily, color = color)) {
@@ -418,9 +434,37 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
             val index = indices[row]
             val song = queue.songs[index]
             val entryId = queue.entryIds.getOrNull(index)
-            fun playEntry() { PlaybackCommands.queue.value.entryIds.indexOf(entryId).takeIf { it >= 0 }?.let { player?.seekToIndex(it); player?.play() } }
+            var dragOffset by remember(entryId) { mutableFloatStateOf(0f) }
+            var dragging by remember(entryId) { mutableStateOf(false) }
+            fun playEntry() { entryId?.let(PlaybackCommands::activateQueueEntry) }
             var menu by remember(entryId) { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().height(48.dp).padding(start = if (prominent) 14.dp else 16.dp, end = if (prominent) 21.dp else 10.dp),
+            Row(Modifier.fillMaxWidth().height(48.dp)
+                .upcomingQueueShortcuts(entryId, active)
+                .graphicsLayer {
+                    translationY = dragOffset
+                    val scale = if (dragging) 1.025f else 1f
+                    scaleX = scale; scaleY = scale
+                }
+                .pointerInput(active, entryId, queue.index) {
+                    if (!active || index <= queue.index) return@pointerInput
+                    detectDragGestures(
+                        onDragStart = { dragging = true },
+                        onDragEnd = { dragging = false; dragOffset = 0f },
+                        onDragCancel = { dragging = false; dragOffset = 0f },
+                    ) { change, amount ->
+                        change.consume()
+                        dragOffset += amount.y
+                        val currentQueue = PlaybackCommands.queue.value
+                        val current = currentQueue.entryIds.indexOf(entryId)
+                        val rowHeight = 48.dp.toPx()
+                        if (dragOffset > rowHeight && current > currentQueue.index && current < currentQueue.songs.lastIndex) {
+                            player?.move(current, current + 1); dragOffset -= rowHeight
+                        } else if (dragOffset < -rowHeight && current > currentQueue.index + 1) {
+                            player?.move(current, current - 1); dragOffset += rowHeight
+                        }
+                    }
+                }
+                .padding(start = if (prominent) 14.dp else 16.dp, end = if (prominent) 21.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f).fillMaxHeight().testTag("desktop-queue-track:$index").clickable(enabled = active, onClick = ::playEntry),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -433,9 +477,10 @@ internal fun DesktopQueueInspector(active: Boolean, prominent: Boolean = false) 
                 }
                 }
                 Box {
-                    DesktopIconButton(MeloXSymbol.Ellipsis, "desktop-queue-menu:$index", desktopString("ui.common.more"), color, width = 28, iconSize = 14) { menu = true }
-                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                    DesktopQueueMoreButton(index, desktopString("ui.common.more"), color) { menu = true }
+                    DesktopQueueEntryMenu(menu, entryId, active, onDismiss = { menu = false }) {
                         androidx.compose.material3.DropdownMenuItem(text = { Text(desktopString("ui.common.play")) }, onClick = { menu = false; playEntry() })
+                        if (index > queue.index) DesktopQueueReorderItems(queue, entryId, active) { menu = false }
                         if (index != queue.index) androidx.compose.material3.DropdownMenuItem(text = { Text(desktopString("ui.desktop.player.remove_from_queue")) }, onClick = {
                             menu = false
                             PlaybackCommands.queue.value.entryIds.indexOf(entryId).takeIf { it >= 0 }?.let { player?.removeAt(it) }

@@ -33,7 +33,7 @@ internal fun SettingsGlassGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun SettingsToggleRow(title: String, key: String, default: Boolean, enabled: Boolean = true, subtitle: String? = null) {
-    var value by remember(key) { mutableStateOf(MeloXSettingsPreferences.boolean(key, default)) }
+    var value by remember(key, playerSettingsRestoreRevision) { mutableStateOf(MeloXSettingsPreferences.boolean(key, default)) }
     SettingsExternalToggleRow(pinnedString(title), value, "setting-$key", enabled, subtitle) {
         value = it
         MeloXSettingsPreferences.setBoolean(key, it)
@@ -85,7 +85,7 @@ internal fun SettingsInfoCard(value: String, modifier: Modifier = Modifier) {
 /** Platform availability is explicit. Unimplemented adapters must never persist a successful enable. */
 @Composable
 internal fun SettingsPlatformNote(vararg features: String) {
-    val locale = java.util.Locale.getDefault()
+    val locale = melox.settings.MeloXAppLanguage.locale
     val available = when (locale.language) {
         "zh" -> "当前桌面端尚未实现：${features.joinToString("、")}。"
         "ja" -> "このデスクトップ版では未対応：${features.joinToString("、")}。"

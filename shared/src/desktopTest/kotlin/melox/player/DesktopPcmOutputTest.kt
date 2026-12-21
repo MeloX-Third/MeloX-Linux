@@ -18,7 +18,7 @@ class DesktopPcmOutputTest {
         assertEquals(16, fixture.openedFormat?.sampleSizeInBits)
         assertEquals(2, fixture.openedFormat?.channels)
         assertEquals(false, fixture.openedFormat?.isBigEndian)
-        assertEquals(44100 * 4, fixture.requestedBuffer)
+        assertEquals(44100 * 4 / 10, fixture.requestedBuffer)
         assertEquals(0, fixture.closes)
     }
 
@@ -38,6 +38,32 @@ class DesktopPcmOutputTest {
         assertTrue(error.cause is javax.sound.sampled.LineUnavailableException)
         assertEquals("No output", error.suppressed.single().message)
         assertEquals(1, first.closes)
+    }
+
+    @Test fun capsWhatTheAppQueuesEvenIfTheMixerRoundsItUpToFourSeconds() {
+        val budget = MeloXPcmQueueBudget()
+        val capacity = 44100 * 4 * 4
+        assertEquals(17640, budget.allowance(20000, capacity, capacity))
+        assertEquals(740, budget.allowance(20000, capacity, capacity - 16900))
+        assertEquals(0, budget.allowance(20000, capacity, capacity - 17640))
+        assertEquals(4, budget.allowance(20000, capacity, capacity - 17636))
+        assertEquals(0, budget.allowance(20000, capacity, capacity - 17638))
+    }
+
+    @Test fun pauseRestartsTheTelemetryGraceAndUnreliableAvailabilityCannotStarvePlayback() {
+        var nanos = 0L
+        val budget = MeloXPcmQueueBudget { nanos }
+        val capacity = 44100 * 4 * 4
+        assertEquals(0, budget.allowance(20000, capacity, 0))
+        nanos = 250_000_000L
+        budget.onPause()
+        assertEquals(0, budget.allowance(20000, capacity, 0))
+        nanos = 500_000_000L
+        assertEquals(0, budget.allowance(20000, capacity, 0))
+        nanos = 550_000_000L
+        assertEquals(20000, budget.allowance(20000, capacity, 0))
+        assertEquals(20000, budget.allowance(20000, capacity, capacity))
+        assertEquals(20000, MeloXPcmQueueBudget().allowance(20000, capacity, -1))
     }
 
     /** Explicit test line; this is not a physical-output or audibility acceptance. */

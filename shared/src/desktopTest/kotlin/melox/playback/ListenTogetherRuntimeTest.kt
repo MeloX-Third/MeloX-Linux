@@ -31,16 +31,19 @@ class ListenTogetherRuntimeTest {
         override suspend fun playlist(roomId: String, userId: Long, version: Int, display: List<Long>, random: List<Long>) { playlistReports++ }
         override suspend fun heartbeat(roomId: String, songId: Long, playing: Boolean, position: Long) { heartbeats++ }
     }
-    private fun TestScope.player() = MeloXDesktopPlayer(
+    private fun TestScope.player(online: Boolean = true) = MeloXDesktopPlayer(
         { DesktopPlaybackRequest("unit-test-not-audio") }, {}, backgroundScope,
         StandardTestDispatcher(testScheduler), {}, { _, _ -> },
+        isOnline = { online }, isDownloaded = { false },
     ).also { PlaybackCommands.adoptController(it) }
 
     @BeforeTest fun reset() { MeloXPlaybackModePreferences.reset() }
     @AfterTest fun release() { PlaybackCommands.playerController()?.release() }
 
     @Test fun remoteQueueAndSeekApplyToRealControllerWithoutEchoAndHeartbeatContinues() = runTest {
-        val player = player()
+        // Queue belongs to the room, not a restored offline session. The fake
+        // service/transport do not touch the network or enable actual streaming.
+        val player = player(online = false)
         val backend = Backend()
         val runtime = ListenTogetherRuntime(backgroundScope, { "MUSIC_U=unit-session" }, backend, { testScheduler.currentTime })
         runtime.start(); runCurrent()

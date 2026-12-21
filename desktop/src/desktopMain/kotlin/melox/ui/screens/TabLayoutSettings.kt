@@ -30,7 +30,9 @@ internal fun layoutPageTitle(page: String): String = pinnedString("settings_tabs
 internal fun TabLayoutSettings(source: MusicSource) {
     val runtime = MeloXSettingsRuntime
     LayoutGroup(topSpacing = false) {
-        PreferenceToggle(layoutPageTitle("Home"), runtime.homeTabEnabled, "tab_home")
+        val homeEnabled = if (source == MusicSource.Local) "Home" in MeloXContentLayout.visibleTabs(source)
+            else runtime.homeTabEnabled
+        PreferenceToggle(layoutPageTitle("Home"), homeEnabled, "tab_home")
         PreferenceToggle(layoutPageTitle("Explore"), runtime.exploreTabEnabled, "tab_explore", showTopSeparator = true)
         PreferenceToggle(layoutPageTitle("Library"), runtime.libraryTabEnabled, "tab_library", showTopSeparator = true)
     }
@@ -113,19 +115,27 @@ private fun LayoutOrderGroup(title: String, key: String, order: List<String>) {
 private fun LayoutOrderRows(key: String, order: List<String>) {
     order.forEachIndexed { index, page ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (key == "tab_order") 10.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (key == "home_section_order" && page == "Playlists") pinnedString("settings_tabs_playlists") else layoutPageTitle(page), Modifier.weight(1f))
+                val visibleName = if (key == "home_section_order" && page == "Playlists")
+                    pinnedString("settings_tabs_playlists") else layoutPageTitle(page)
+                Text(visibleName, Modifier.weight(1f))
                 listOf(-1 to "↑", 1 to "↓").forEach { (direction, label) ->
                     val target = index + direction
                     val enabled = target in order.indices
-                    // Pinned Android draws these with SF Symbols, not text arrows.
-                    MeloXActionIcon(label, Modifier.size(18.dp)
+                    val accessibleName = pinnedString(
+                        if (direction < 0) "desktop_settings_order_move_up" else "desktop_settings_order_move_down",
+                        visibleName,
+                    )
+                    // The visible arrow stays icon-only; assistive tech gets the localized action.
+                    Box(Modifier.size(40.dp)
                         .testTag("layout-$key-$page-${if (direction < 0) "up" else "down"}")
-                        .semantics { contentDescription = "${layoutPageTitle(page)}${if (direction < 0) "上移" else "下移"}" }
+                        .semantics { contentDescription = accessibleName }
                         .clickable(enabled = enabled, role = Role.Button) {
                             val moved = order.toMutableList().apply { add(target, removeAt(index)) }
                             MeloXSettingsPreferences.setString(key, moved.joinToString(","))
-                        }.padding(10.dp),
-                        MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .25f))
+                        }, contentAlignment = Alignment.Center) {
+                        MeloXActionIcon(label, Modifier.size(18.dp),
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .25f))
+                    }
                 }
             }
     }

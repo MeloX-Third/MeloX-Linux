@@ -98,6 +98,17 @@ fun ExploreScreen(
     onOpenPodcasts: () -> Unit = {},
     onOpenProviderPlaylist: (MusicPlaylistSummary) -> Unit = {},
 ) {
+    val pageAppearance by melox.settings.DesktopPageAppearancePreference.current.collectAsState()
+    if (source == MusicSource.Netease && pageAppearance == melox.settings.DesktopPageAppearance.Sonify) {
+        val accountEpoch by NeteaseSessionStore.revision.collectAsState()
+        // Section jobs, cached titles/covers, scroll state, and expanded category belong to one account lifetime.
+        key(accountEpoch) {
+            val client = remember { NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie() }) }
+            val categories = NeteaseExploreCategories.filter { it != "精品歌单" || MeloXSettingsRuntime.showHighQualityPlaylists }
+            DesktopSonifyExplore(categories, load = { category -> client.explorePlaylists(category) }, onOpenPlaylist)
+        }
+        return
+    }
     if (MeloXSettingsRuntime.desktopLayoutEnabled) {
         melox.ui.desktop.MeloXDesktopExplore(source, onOpenPlaylist, onOpenProviderPlaylist)
         return
@@ -346,7 +357,7 @@ private fun HeroCollectionCard(value: ExploreCollection, onClick: () -> Unit) {
             .clip(RoundedCornerShape(if (desktop) 16.dp else 28.dp))
             .clickable(onClick = onClick),
     ) {
-        MeloXArtworkImage(
+        MeloXBrowseArtworkImage(
             url = value.artworkUrl,
             fallbackColor = value.fallbackColor,
             modifier = Modifier.fillMaxSize(),
@@ -394,7 +405,7 @@ private fun CollectionCard(
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(if (desktop) 9.dp else 14.dp)),
         ) {
-            MeloXArtworkImage(
+            MeloXBrowseArtworkImage(
                 url = value.artworkUrl,
                 fallbackColor = value.fallbackColor,
                 modifier = Modifier.fillMaxSize(),

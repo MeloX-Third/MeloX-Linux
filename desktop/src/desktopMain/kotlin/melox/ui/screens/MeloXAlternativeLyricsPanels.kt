@@ -37,14 +37,18 @@ import melox.settings.MeloXTextPVStyle
 import kotlin.math.PI
 import kotlin.math.sin
 
-private data class AlternativeLyricsState(val lines: List<LyricLine>, val index: Int, val loading: Boolean, val error: String?)
+private data class AlternativeLyricsState(val lines: List<LyricLine>, val index: Int, val loading: Boolean, val error: String?, val untimed: LyricsDocument? = null)
 
 /** All presentations consume the existing provider-first/AMLL loader and real output clock. */
 @Composable
 private fun rememberAlternativeLyrics(track: MusicTrack, active: Boolean, authoredOnly: Boolean = false): AlternativeLyricsState {
     val loaded = LocalMeloXPlayerLyrics.current ?: rememberMeloXPlayerLyrics(track)
-    val document = remember(loaded.document, authoredOnly, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
-        loaded.document?.let { if (!authoredOnly && MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
+    val displayDocument = LocalSharedLyricDocument.current ?: loaded.document
+    if (displayDocument?.isUnsynchronized == true) {
+        return AlternativeLyricsState(displayDocument.lines, 0, loaded.loading, loaded.error, displayDocument)
+    }
+    val document = remember(displayDocument, authoredOnly, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
+        displayDocument?.let { if (!authoredOnly && MeloXSettingsRuntime.lyricPseudoTimingEnabled) it.withPseudoTiming() else it }
     }
     val position by AudioPlayer.positionMs.collectAsState()
     val playback by AudioPlayer.state.collectAsState()
@@ -75,11 +79,16 @@ private fun rememberAlternativeLyrics(track: MusicTrack, active: Boolean, author
 internal fun MeloXAlternativeLyricsPanel(track: MusicTrack, modifier: Modifier = Modifier, onInteraction: () -> Unit = {}, active: Boolean = true) {
     val style = MeloXSettingsRuntime.lyricsStyle
     val state = rememberAlternativeLyrics(track, active, authoredOnly = style == MeloXLyricsStyle.TextPV)
+    state.untimed?.let { plain ->
+        key(track.id) { MeloXUnsynchronizedLyrics(plain, LocalMeloXLyricSurface.current.foreground, active, modifier) }
+        return
+    }
     val loaded = LocalMeloXPlayerLyrics.current
+    val displayDocument = LocalSharedLyricDocument.current ?: loaded?.document
     val tagged = modifier.testTag("player-lyrics").semantics {
         stateDescription = style.name
         this[MeloXLyricWordLinesKey] = state.lines.count { it.syllables.isNotEmpty() }
-        this[MeloXLyricDocumentKey] = loaded?.document?.let { "${it.source}:${it.quality};lines=${it.lines.size};pseudoTimingAllowed=${it.pseudoTimingAllowed}" } ?: "loading"
+        this[MeloXLyricDocumentKey] = displayDocument?.let { "${it.source}:${it.quality};lines=${it.lines.size};pseudoTimingAllowed=${it.pseudoTimingAllowed}" } ?: "loading"
     }
     if (style == MeloXLyricsStyle.Eva) {
         Box(tagged.fillMaxSize().clickable(onClick = onInteraction), Alignment.Center) {
@@ -213,6 +222,10 @@ private fun TextPVComposition(line: LyricLine, next: LyricLine?, style: MeloXTex
 @Composable
 internal fun MeloXSkylineLyricsPanel(track: MusicTrack, modifier: Modifier = Modifier, onInteraction: () -> Unit = {}, active: Boolean = true) {
     val state = rememberAlternativeLyrics(track, active)
+    state.untimed?.let { plain ->
+        key(track.id) { MeloXUnsynchronizedLyrics(plain, Color.White, active, modifier.testTag("player-skyline")) }
+        return
+    }
     val position by AudioPlayer.positionMs.collectAsState()
     val advance = effectiveBilibiliLyricAdvance(MeloXSettingsRuntime.lyricAdvanceMs, rememberBilibiliLyricOffset(track))
     val phase = remember { Animatable(0f) }
@@ -234,7 +247,7 @@ internal fun MeloXSkylineLyricsPanel(track: MusicTrack, modifier: Modifier = Mod
         Row(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             if (MeloXSettingsRuntime.skylineShowSongInfo) {
                 Column(Modifier.testTag("skyline-song-info").weight(.42f), verticalArrangement = Arrangement.Center) {
-                    MeloXArtworkImage(track.artworkUrl, Color.DarkGray, Modifier.size(132.dp).clip(RoundedCornerShape(20.dp)))
+                    MeloXPlaybackArtworkImage(track.nativeCoverId(), track.artworkUrl, Color.DarkGray, Modifier.size(132.dp).clip(RoundedCornerShape(20.dp)))
                     Text(track.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp))
                     Text(track.artistText, color = Color.White.copy(alpha = .52f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

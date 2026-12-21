@@ -24,7 +24,7 @@ internal fun MeloXAutoMixArtwork(track: MusicTrack, color: Color, modifier: Modi
     val exit by animateFloatAsState(if (mix.handedOff) 1f else 0f,
         tween(if (MeloXSettingsRuntime.reduceMotion) 0 else 620, easing = CubicBezierEasing(.16f, 1f, .3f, 1f)), label = "automix-cover-handoff")
     if ((!mix.active && !mix.handedOff) || mix.incoming == null) {
-        MeloXArtworkImage(track.artworkUrl, color, modifier)
+        MeloXPlaybackArtworkImage(track.nativeCoverId(), track.artworkUrl, color, modifier)
         return
     }
     val phase = (mix.progress / .28f).coerceIn(0f, 1f) - 1
@@ -40,11 +40,13 @@ internal fun MeloXAutoMixArtwork(track: MusicTrack, color: Color, modifier: Modi
         val incomingX = incomingPairedX * (1 - exit)
         Box(Modifier.offset(outgoingX, (full - outgoingSize) / 2).size(outgoingSize).graphicsLayer { alpha = 1 - exit }
             .shadow(26.dp, RoundedCornerShape(12.dp), clip = false).clip(RoundedCornerShape(12.dp))) {
-            MeloXArtworkImage(mix.outgoing?.artworkUrl ?: track.artworkUrl, color, Modifier.fillMaxSize())
+            val outgoing = mix.outgoing ?: track
+            MeloXPlaybackArtworkImage(outgoing.nativeCoverId(), outgoing.artworkUrl, color, Modifier.fillMaxSize())
         }
         if (split > .01f) Box(Modifier.offset(incomingX, (full - incomingSize) / 2).size(incomingSize)
             .shadow(26.dp, RoundedCornerShape(12.dp), clip = false).clip(RoundedCornerShape(12.dp))) {
-            MeloXArtworkImage(mix.incoming?.artworkUrl, color, Modifier.fillMaxSize())
+            val incoming = mix.incoming
+            MeloXPlaybackArtworkImage(incoming?.nativeCoverId(), incoming?.artworkUrl, color, Modifier.fillMaxSize())
         }
     }
 }

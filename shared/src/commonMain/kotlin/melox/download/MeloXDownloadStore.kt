@@ -1,11 +1,16 @@
 package melox.download
 
+import melox.network.DesktopTrafficCategory
+import melox.network.trafficCategory
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 
 import melox.account.NeteaseSessionStore
 import melox.audio.MusicQuality
 import melox.audio.NeteaseQualityClient
+import melox.audio.NeteasePlaybackSource
 import melox.lyrics.LyricLine
 import melox.platform.getPreferences
 import melox.platform.meloXDataDir
@@ -22,7 +27,11 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +43,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+
+enum class MeloXLocalDownloadIndexIssue { MissingIndex, UnreadableIndex }
+
+data class MeloXLocalDownloadIndexState(
+    val loading: Boolean = true,
+    val issue: MeloXLocalDownloadIndexIssue? = null,
+    val unavailableFiles: Int = 0,
+    val skippedRecords: Int = 0,
+) {
+    val complete: Boolean get() = !loading && issue == null && unavailableFiles == 0 && skippedRecords == 0
+}
 
 data class MeloXDownloadPlaylistRef(
     val id: Long,
@@ -52,6 +72,7 @@ data class MeloXDownloadedSong(
     val artworkFileName: String? = null,
     val lyricsFileName: String? = null,
     val sourcePlaylists: List<MeloXDownloadPlaylistRef> = emptyList(),
+    internal val attachmentAudioBytes: Long = byteCount,
 )
 
 data class MeloXDownloadedPlaylist(
@@ -84,11 +105,14 @@ data class MeloXActiveDownload(
  * exposed through FileProvider as a content:// URI so both Coil and Media3's
  * notification bitmap loader can use it without network access.
  */
-class MeloXDownloadStore private constructor() {
+class MeloXDownloadStore internal constructor(
+    private val directory: File = File(meloXDataDir(), "melox_downloads"),
+    private val http: OkHttpClient = melox.network.MeloXHttpClient.shared,
+    private val folders: DesktopManualDownloadFolder = DesktopManualDownloadFolder(),
+    private val sourceLookup: ((Long, MusicQuality) -> NeteasePlaybackSource)? = null,
+) {
     private val app = Unit
-    private val directory = File(melox.platform.meloXDataDir(), "melox_downloads").apply { mkdirs() }
-    private val indexFile = File(directory, "index.json")
-    private val http = melox.network.MeloXHttpClient.shared
+    private val indexFile = File(directory.apply { mkdirs() }, "index.json")
     private val qualityClient = NeteaseQualityClient(
         cookieProvider = { NeteaseSessionStore.readCookie() },
         httpClient = http,
@@ -102,22 +126,46 @@ class MeloXDownloadStore private constructor() {
     private val storageCommands = Channel<StorageCommand>(Channel.UNLIMITED)
     private val transferSlots = Semaphore(3)
     private val jobs = ConcurrentHashMap<Long, Job>()
+    private val pausedDestinations = ConcurrentHashMap<Long, DesktopManualDownloadFolder.Selection>()
+    private val runningDestinations = ConcurrentHashMap<Long, DesktopManualDownloadFolder.Selection>()
     private val pendingPlaylistRefs = ConcurrentHashMap<Long, MutableList<MeloXDownloadPlaylistRef>>()
     private val downloadsBySongId = ConcurrentHashMap<Long, MeloXDownloadedSong>()
 
     val downloads = mutableStateListOf<MeloXDownloadedSong>()
     val activeDownloads = mutableStateMapOf<Long, MeloXActiveDownload>()
-    var errorMessage: String? = null
+    val pausedDownloads = mutableStateMapOf<Long, MeloXActiveDownload>()
+    var errorMessage by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
+
+    var localIndexState by androidx.compose.runtime.mutableStateOf(MeloXLocalDownloadIndexState())
+        private set
+    private var readingLocalIndex = false
+    private val firstIndexReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    internal suspend fun awaitLocalPresentationIndex() = firstIndexReady.await()
 
     init {
         storageScope.launch {
             for (command in storageCommands) applyStorageCommand(command)
         }
+        reloadLocalIndex()
+    }
+
+    /** Only reread the managed records; this is not storage cleanup or a network retry. */
+    fun reloadLocalIndex() {
         scope.launch {
-            val restored = withContext(Dispatchers.IO) { readIndex() }
-            restored.forEach { record ->
-                if (downloadsBySongId.putIfAbsent(record.song.id, record) == null) downloads += record
+            if (readingLocalIndex) return@launch
+            readingLocalIndex = true
+            localIndexState = localIndexState.copy(loading = true)
+            try {
+                val restored = withContext(Dispatchers.IO) { readIndex() }
+                restored.records.forEach { record ->
+                    if (downloadsBySongId.putIfAbsent(record.song.id, record) == null) downloads += record
+                }
+                localIndexState = restored.state
+            } finally {
+                readingLocalIndex = false
+                firstIndexReady.complete(Unit)
             }
         }
     }
@@ -149,6 +197,7 @@ class MeloXDownloadStore private constructor() {
 
     fun contains(songId: Long): Boolean = downloadsBySongId.containsKey(songId)
     fun isDownloading(songId: Long): Boolean = activeDownloads.containsKey(songId)
+    fun isPaused(songId: Long): Boolean = pausedDownloads.containsKey(songId)
     fun recordFor(songId: Long): MeloXDownloadedSong? = downloadsBySongId[songId]
     fun downloadedQuality(songId: Long): MusicQuality? = recordFor(songId)?.quality
 
@@ -156,7 +205,7 @@ class MeloXDownloadStore private constructor() {
     fun recordPlayback(songId: Long, title: String = "", artist: String = "") {
         val prefs = getPreferences("melox_downloads")
         if (!prefs.getBoolean("downloads_auto_cache", false)) return
-        if (contains(songId) || isDownloading(songId)) return
+        if (contains(songId) || isDownloading(songId) || isPaused(songId)) return
         val counts = getPreferences("melox_auto_cache_counts")
         val key = songId.toString()
         val count = counts.getInt(key, 0) + 1
@@ -174,7 +223,7 @@ class MeloXDownloadStore private constructor() {
         val quality = runCatching {
             MusicQuality.valueOf(prefs.getString("downloads_auto_cache_quality", MusicQuality.Standard.name) ?: MusicQuality.Standard.name)
         }.getOrDefault(MusicQuality.Standard)
-        start(song, quality)
+        startNetease(song, quality, null, null) // Automatic cache always stays in private storage.
     }
 
     fun resetAutomaticCacheHistory() {
@@ -199,12 +248,23 @@ class MeloXDownloadStore private constructor() {
         return file.takeIf(File::isFile)?.let(::contentStringFor)
     }
 
-    fun localLyrics(songId: Long): LyricsDocument? {
-        val record = recordFor(songId) ?: return null
-        val fileName = record.lyricsFileName ?: return null
-        val file = File(directory, fileName)
-        if (!file.isFile) return null
-        return runCatching { decodeLyrics(JSONObject(file.readText())) }.getOrNull()
+    /** Bounded presentation bytes only; never hand an app-private filename to the player/queue model. */
+    fun readPlaybackArtwork(songId: Long): ByteArray? =
+        readPlaybackAttachment(songId, cover = true)
+
+    fun localLyrics(songId: Long): LyricsDocument? =
+        readPlaybackAttachment(songId, cover = false)?.let { bytes ->
+            runCatching { decodeLyrics(JSONObject(bytes.toString(Charsets.UTF_8))) }.getOrNull()
+        }
+
+    private fun readPlaybackAttachment(songId: Long, cover: Boolean): ByteArray? {
+        val record = recordFor(songId)?.takeIf { it.song.neteaseSongId == songId } ?: return null
+        val expected = if (cover) "$songId.jpg" else "$songId.lyrics.json"
+        if ((if (cover) record.artworkFileName else record.lyricsFileName) != expected) return null
+        val audio = matchingDownloadedMedia(directory, record.fileName, songId.toString(),
+            record.attachmentAudioBytes, record.downloadedAt) ?: return null
+        return readManagedDownloadBytes(directory, expected, if (cover) DownloadArtworkLimit else DownloadLyricsLimit,
+            audio, record.downloadedAt)?.takeIf { recordFor(songId) === record }
     }
 
     fun localPlaybackString(songId: Long): String? {
@@ -227,10 +287,15 @@ class MeloXDownloadStore private constructor() {
             errorMessage = "当前下载存储仅支持网易云音乐原生曲目"
             return
         }
-        startNetease(song.copy(id = nativeId), quality, sourcePlaylist)
+        val selected = try { folders.selected() } catch (_: Exception) {
+            errorMessage = "无法读取自选下载目录，请在存储设置中重新选择。"
+            return
+        }
+        startNetease(song.copy(id = nativeId), quality, sourcePlaylist, selected)
     }
 
-    private fun startNetease(song: SearchSong, quality: MusicQuality, sourcePlaylist: MeloXDownloadPlaylistRef?) {
+    private fun startNetease(song: SearchSong, quality: MusicQuality, sourcePlaylist: MeloXDownloadPlaylistRef?,
+        selected: DesktopManualDownloadFolder.Selection?) {
         sourcePlaylist?.let { rememberPendingPlaylist(song.id, it) }
         val existing = recordFor(song.id)
         if (existing != null) {
@@ -241,19 +306,61 @@ class MeloXDownloadStore private constructor() {
         if (isDownloading(song.id) || jobs.containsKey(song.id)) return
 
         errorMessage = null
+        pausedDownloads.remove(song.id)
+        pausedDestinations.remove(song.id)
+        if (selected != null) runningDestinations[song.id] = selected
         activeDownloads[song.id] = MeloXActiveDownload(song, quality)
-        jobs[song.id] = scope.launch {
-            transferSlots.withPermit {
-                download(song, quality)
+        val entered=java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var job: Job
+        job=scope.launch(start=CoroutineStart.LAZY) {
+            entered.set(true)
+            try {
+                transferSlots.withPermit { download(song, quality, job, selected) }
+            } finally {
+                withContext(NonCancellable) {
+                    activeDownloads.remove(song.id)
+                    runningDestinations.remove(song.id)
+                    jobs.remove(song.id, job)
+                }
             }
+        }
+        jobs[song.id]=job
+        job.invokeOnCompletion {
+            if(!entered.get()) {
+                activeDownloads.remove(song.id)
+                runningDestinations.remove(song.id)
+                jobs.remove(song.id, job)
+            }
+        }
+        job.start()
+    }
+
+    fun pause(songId: Long) {
+        val job = jobs[songId] ?: return
+        val active = activeDownloads[songId] ?: return
+        pausedDownloads[songId] = active.copy(bytesPerSecond = 0L)
+        runningDestinations[songId]?.let { pausedDestinations[songId] = it }
+        activeDownloads.remove(songId)
+        job.cancel()
+    }
+
+    /** Resume starts a new full transfer only after the original owner has cleaned up. */
+    fun resume(songId: Long) {
+        val paused = pausedDownloads[songId] ?: return
+        val previous = jobs[songId]
+        scope.launch {
+            previous?.join()
+            if (pausedDownloads[songId] !== paused) return@launch
+            startNetease(paused.song, paused.quality, null, pausedDestinations[songId])
         }
     }
 
     fun cancel(songId: Long) {
-        jobs.remove(songId)?.cancel()
+        jobs[songId]?.cancel()
         activeDownloads.remove(songId)
+        pausedDownloads.remove(songId)
+        pausedDestinations.remove(songId)
         pendingPlaylistRefs.remove(songId)
-        storageCommands.trySend(StorageCommand.Delete(setOf("$songId.part")))
     }
 
     fun remove(songId: Long) = removeMany(setOf(songId))
@@ -271,6 +378,8 @@ class MeloXDownloadStore private constructor() {
     }
 
     fun removeAll() {
+        pausedDownloads.clear()
+        pausedDestinations.clear()
         jobs.keys.toList().forEach(::cancel)
         pendingPlaylistRefs.clear()
         downloads.clear()
@@ -278,23 +387,13 @@ class MeloXDownloadStore private constructor() {
         storageCommands.trySend(StorageCommand.Reset)
     }
 
-    fun exportToMusicLibrary(songIds: Set<Long>, onComplete: (Result<Int>) -> Unit = {}) {
-        if (songIds.isEmpty()) return
-        storageScope.launch {
-            val result = runCatching {
-                songIds.mapNotNull(downloadsBySongId::get).count { record ->
-                    exportRecordToMediaStore(record)
-                    true
-                }
-            }
-            withContext(Dispatchers.Main) {
-                result.exceptionOrNull()?.let { errorMessage = it.message ?: "导出到系统音乐库失败" }
-                onComplete(result)
-            }
-        }
-    }
+
 
     fun repairStorage(onComplete: (Result<MeloXStorageRepairResult>) -> Unit = {}) {
+        if (!localIndexState.complete) {
+            onComplete(Result.failure(IllegalStateException("本地下载记录不完整。请先在下载页面重新读取，未清理文件。")))
+            return
+        }
         storageScope.launch {
             val result = runCatching {
                 val snapshot = downloadsBySongId.values.toList()
@@ -341,28 +440,22 @@ class MeloXDownloadStore private constructor() {
         errorMessage = null
     }
 
-    private fun exportRecordToMediaStore(record: MeloXDownloadedSong): String {
-        // Desktop has no MediaStore; export to the downloads directory instead.
-        val source = File(directory, record.fileName)
-        if (!source.isFile) throw IOException("《${record.song.name}》的本地文件已丢失")
-        val target = File(directory, "${record.song.id}.${source.extension}")
-        if (source.absolutePath != target.absolutePath) {
-            source.copyTo(target, overwrite = true)
-        }
-        return target.absolutePath
-    }
 
-    private suspend fun download(song: SearchSong, quality: MusicQuality) {
-        val temp = File(directory, "${song.id}.part")
+
+    private suspend fun download(song: SearchSong, quality: MusicQuality, job: Job, selected: DesktopManualDownloadFolder.Selection?) {
+        var staging: File? = null
+        var promoted: File?=null
+        var committed=false
         try {
             val resolvedSong = runCatching {
                 if (song.artworkUrl.isNullOrBlank()) searchClient.ensureArtwork(song) else song
             }.getOrDefault(song)
+            currentCoroutineContext().ensureActive()
             activeDownloads[song.id] = activeDownloads[song.id]?.copy(song = resolvedSong)
                 ?: MeloXActiveDownload(resolvedSong, quality)
 
             val resolvedSource = withContext(Dispatchers.IO) {
-                qualityClient.downloadSourceBlocking(song.id, quality)
+                sourceLookup?.invoke(song.id,quality) ?: qualityClient.downloadSourceBlocking(song.id, quality)
             }
             val downloadUrl = resolvedSource.url.takeIf { value ->
                 value.isNotBlank() &&
@@ -371,50 +464,22 @@ class MeloXDownloadStore private constructor() {
             } ?: throw IOException("《${song.name}》没有返回可用的 HTTP 下载地址")
             val request = Request.Builder()
                 .url(downloadUrl)
+                .trafficCategory(DesktopTrafficCategory.Download)
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
                 .header("Referer", "https://music.163.com/")
                 .build()
 
-            val result = withContext(Dispatchers.IO) {
-                http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("下载失败：HTTP ${response.code}")
-                    val body = response.body ?: throw IOException("下载失败：响应体为空")
-                    val expected = body.contentLength().takeIf { it > 0L }
-                    val startedAt = (System.nanoTime() / 1_000_000L)
-                    temp.outputStream().buffered().use { output ->
-                        body.byteStream().use { input ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE * 4)
-                            var received = 0L
-                            var lastPublished = 0L
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
-                                received += count
-                                if (received - lastPublished >= 256L * 1024L) {
-                                    lastPublished = received
-                                    val elapsed = ((System.nanoTime() / 1_000_000L) - startedAt).coerceAtLeast(1L)
-                                    val speed = received * 1_000L / elapsed
-                                    withContext(Dispatchers.Main) {
-                                        activeDownloads[song.id] = MeloXActiveDownload(
-                                            song = resolvedSong,
-                                            quality = quality,
-                                            receivedByteCount = received,
-                                            expectedByteCount = expected,
-                                            bytesPerSecond = speed,
-                                        )
-                                    }
-                                }
-                            }
-                            Triple(received, expected, resolvedSource)
-                        }
+            val received = withContext(Dispatchers.IO) {
+                val temporary = java.nio.file.Files.createTempFile(directory.toPath(), ".native-${song.id}-", ".part").toFile()
+                staging = temporary
+                NativeAudioDownload.transfer(http.newCall(request), temporary) { bytes, expected, speed ->
+                    withContext(Dispatchers.Main) {
+                        if (jobs[song.id] === job) activeDownloads[song.id] =
+                            MeloXActiveDownload(resolvedSong, quality, bytes, expected, speed)
                     }
                 }
             }
-
-            val received = result.first
-            if (received <= 0L) throw IOException("下载得到空文件")
-            val source = result.third
+            val source = resolvedSource
             val ext = source.format
                 ?.lowercase()
                 ?.replace(Regex("[^a-z0-9]"), "")
@@ -423,11 +488,10 @@ class MeloXDownloadStore private constructor() {
             val finalName = "${song.id}.$ext"
             val finalFile = File(directory, finalName)
             withContext(Dispatchers.IO) {
-                finalFile.delete()
-                if (!temp.renameTo(finalFile)) {
-                    temp.copyTo(finalFile, overwrite = true)
-                    temp.delete()
-                }
+                currentCoroutineContext().ensureActive()
+                // Stage and target share the private directory. Never opt into replacing a file.
+                java.nio.file.Files.move(checkNotNull(staging).toPath(), finalFile.toPath())
+                promoted = finalFile
             }
 
             val artworkFileName = downloadArtworkIfAvailable(resolvedSong)
@@ -436,7 +500,7 @@ class MeloXDownloadStore private constructor() {
             } else {
                 null
             }
-            val sourcePlaylists = pendingPlaylistRefs.remove(song.id)
+            val sourcePlaylists = pendingPlaylistRefs[song.id]
                 ?.distinctBy { it.id }
                 .orEmpty()
             sourcePlaylists.forEach { downloadPlaylistArtworkIfAvailable(it) }
@@ -453,23 +517,36 @@ class MeloXDownloadStore private constructor() {
                 lyricsFileName = lyricsFileName,
                 sourcePlaylists = sourcePlaylists,
             )
+            currentCoroutineContext().ensureActive()
+            if (jobs[song.id] !== job) return
+            if (selected != null) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val owner=currentCoroutineContext()
+                        folders.publishNative(selected,finalFile,resolvedSong.name,received) { owner.ensureActive() }
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                  catch (_: Exception) {
+                    errorMessage = "《${resolvedSong.name}》已保存在 MeloX，未能写入自选目录。请确认目录仍连接、可写且支持安全创建。"
+                }
+            }
             downloads.removeAll { it.song.id == song.id }
             downloads.add(0, record)
             downloadsBySongId[song.id] = record
+            committed = true
+            pendingPlaylistRefs.remove(song.id)
             activeDownloads.remove(song.id)
-            jobs.remove(song.id)
             enqueuePersist()
         } catch (_: CancellationException) {
-            storageCommands.trySend(StorageCommand.Delete(setOf(temp.name)))
-            activeDownloads.remove(song.id)
-            jobs.remove(song.id)
-            pendingPlaylistRefs.remove(song.id)
+            // Pause preserves metadata; explicit cancellation drops it.
         } catch (error: Throwable) {
-            storageCommands.trySend(StorageCommand.Delete(setOf(temp.name)))
-            activeDownloads.remove(song.id)
-            jobs.remove(song.id)
             pendingPlaylistRefs.remove(song.id)
             errorMessage = "《${song.name}》下载失败：${error.message ?: error::class.java.simpleName}"
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                staging?.delete()
+                if (!committed) promoted?.delete()
+            }
         }
     }
 
@@ -510,6 +587,7 @@ class MeloXDownloadStore private constructor() {
             withContext(Dispatchers.IO) {
                 val request = Request.Builder()
                     .url(url)
+                    .trafficCategory(DesktopTrafficCategory.Artwork)
                     .header("User-Agent", "Mozilla/5.0")
                     .build()
                 http.newCall(request).execute().use { response ->
@@ -673,13 +751,38 @@ class MeloXDownloadStore private constructor() {
         return LyricsDocument(lines)
     }
 
-    private fun readIndex(): List<MeloXDownloadedSong> {
-        val raw = runCatching { indexFile.takeIf(File::isFile)?.readText() }.getOrNull().orEmpty()
-        if (raw.isBlank()) return emptyList()
-        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+    private data class NativeIndexRead(
+        val records: List<MeloXDownloadedSong> = emptyList(),
+        val state: MeloXLocalDownloadIndexState = MeloXLocalDownloadIndexState(loading = false),
+    )
+
+    private fun readIndex(): NativeIndexRead {
+        fun unavailable(issue: MeloXLocalDownloadIndexIssue) =
+            NativeIndexRead(state = MeloXLocalDownloadIndexState(loading = false, issue = issue))
+        if (!indexFile.exists()) {
+            val contents = directory.listFiles() ?: return unavailable(MeloXLocalDownloadIndexIssue.UnreadableIndex)
+            // Native stored audio is named by numeric song ID in this directory.
+            // Do not scan other folders or guess a playlist/track from the loose files.
+            val possibleMedia = contents.any {
+                it.isFile && it.name.matches(Regex("[1-9][0-9]*\\.[a-z0-9]+")) && it.extension != "jpg"
+            }
+            return if (possibleMedia) unavailable(MeloXLocalDownloadIndexIssue.MissingIndex) else NativeIndexRead()
+        }
+        val array = runCatching {
+            val bytes = readManagedDownloadBytes(directory, indexFile.name, 64 * 1024 * 1024) ?: return@runCatching null
+            JSONArray(bytes.toString(Charsets.UTF_8))
+        }.getOrNull()
+            ?: return unavailable(MeloXLocalDownloadIndexIssue.UnreadableIndex)
         val restored = ArrayList<MeloXDownloadedSong>(array.length())
+        var missingFiles = 0
+        var skippedRecords = 0
+        val restoredIds = HashSet<Long>()
         for (i in 0 until array.length()) {
-            val value = array.optJSONObject(i) ?: continue
+            val value = array.optJSONObject(i)
+            if (value == null) {
+                skippedRecords++
+                continue
+            }
             val song = SearchSong(
                 id = value.optLong("id", -1L),
                 name = value.optString("name"),
@@ -690,10 +793,17 @@ class MeloXDownloadStore private constructor() {
                 artworkUrl = value.optString("artworkUrl").takeIf(String::isNotBlank),
                 durationMs = value.optLong("durationMs", 0L),
             )
-            if (song.id <= 0L) continue
             val fileName = value.optString("fileName")
+            if (song.id <= 0L || fileName.isBlank() || fileName != File(fileName).name || song.id in restoredIds) {
+                skippedRecords++
+                continue
+            }
             val file = File(directory, fileName)
-            if (!file.isFile) continue
+            if (!file.isFile || file.length() == 0L) {
+                missingFiles++
+                continue
+            }
+            restoredIds += song.id
             val refsArray = value.optJSONArray("sourcePlaylists") ?: JSONArray()
             val refs = buildList {
                 for (index in 0 until refsArray.length()) {
@@ -720,9 +830,12 @@ class MeloXDownloadStore private constructor() {
                 artworkFileName = value.optString("artworkFileName").takeIf(String::isNotBlank),
                 lyricsFileName = value.optString("lyricsFileName").takeIf(String::isNotBlank),
                 sourcePlaylists = refs,
+                attachmentAudioBytes = value.optLong("attachmentAudioBytes",
+                    value.optLong("byteCount", file.length())),
             )
         }
-        return restored
+        return NativeIndexRead(restored,
+            MeloXLocalDownloadIndexState(loading = false, unavailableFiles = missingFiles, skippedRecords = skippedRecords))
     }
 
     private fun enqueuePersist(
@@ -757,6 +870,7 @@ class MeloXDownloadStore private constructor() {
                     .put("bitrate", record.bitrate ?: JSONObject.NULL)
                     .put("format", record.format ?: "")
                     .put("downloadedAt", record.downloadedAt)
+                    .put("attachmentAudioBytes", record.attachmentAudioBytes)
                     .put("artworkFileName", record.artworkFileName ?: "")
                     .put("lyricsFileName", record.lyricsFileName ?: "")
                     .put(
